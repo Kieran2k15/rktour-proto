@@ -188,17 +188,22 @@ function say(t){if(!t.trim()||!('speechSynthesis' in window))return;const u=new 
 const speaking=()=>queue>0||speechSynthesis.speaking;
 function hush(){try{speechSynthesis.cancel()}catch(e){}queue=0;if(st.ctrl)st.ctrl.abort()}
 
+// ---------- network helpers ----------
+function fetchT(url,opts={},ms=15000){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{...opts,signal:c.signal}).finally(()=>clearTimeout(t))}
+const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+async function overpass(q,ms=15000){let last;for(const u of OVERPASS){try{const r=await fetchT(u,{method:'POST',body:'data='+encodeURIComponent(q)},ms);if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}catch(e){last=e.name==='AbortError'?new Error('timed out'):e}}throw new Error('places server busy ('+(last?.message||'no reply')+')')}
+
 // ---------- data ----------
 async function refreshPlaces(force){const p=st.pos;if(!p)return;if(!force&&st.poiAt&&dist(p,st.poiAt)<150&&Date.now()-st.poiTs<180000)return;
   st.poiAt={...p};st.poiTs=Date.now();const r=st.speed>7?900:350;
   const q=`[out:json][timeout:15];(nwr(around:${r},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|artwork|gallery"];nwr(around:${r},${p.lat},${p.lon})[historic][name];nwr(around:${r},${p.lat},${p.lon})[amenity~"place_of_worship|marketplace"][name];nwr(around:${r},${p.lat},${p.lon})[leisure=park][name];nwr(around:${r},${p.lat},${p.lon})[man_made~"tower|bridge"][name];);out tags bb 60;`;
-  try{const res=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});const j=await res.json();
+  try{const j=await overpass(q);
     st.pois=(st.route?st.route.stops.filter(o=>dist(p,o)>r):[]).concat(j.elements.map(e=>{const t=e.tags||{},bb=e.bounds||null,lat=e.lat??(bb?(bb.minlat+bb.maxlat)/2:null),lon=e.lon??(bb?(bb.minlon+bb.maxlon)/2:null);const name=t['name:en']||t.name;if(!name||lat==null)return null;
       const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,bb,wiki:t.wikipedia||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}).filter(Boolean));
     updatePois();}catch(e){add('err','Could not load nearby places: '+e.message,'OpenStreetMap')}}
 function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);chip('cPois',st.pois.length+' places');drawRing();updateMap()}
 async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<120))return;st.geoAt={...p};
-  try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
+  try{const r=await fetchT(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
     const area=a.neighbourhood||a.quarter||a.suburb||a.city_district||a.village||a.town||a.city||'';const prev=st.area;st.area=area;
     st.areaFull=[a.road,a.neighbourhood||a.quarter,a.suburb,a.city||a.town,a.country].filter(Boolean).join(', ');$('area').textContent=st.areaFull||'Somewhere';
     if(st.on&&S.auto&&prev&&area&&prev!==area&&Date.now()-st.lastAuto>(GAP[S.chat]||180000))narrate('area',`I've just entered ${area}.`)}catch(e){}}
@@ -261,8 +266,8 @@ st.route=null;let routeLayer=null;
 function poiFrom(e){const t=e.tags||{},bb=e.bounds||null,lat=e.lat??(bb?(bb.minlat+bb.maxlat)/2:null),lon=e.lon??(bb?(bb.minlon+bb.maxlon)/2:null);const name=t['name:en']||t.name;if(!name||lat==null)return null;
   const kind=(t.religion?t.religion+' ':'')+(t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place').replace(/_/g,' ');
   return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind,lat,lon,bb,hours:t.opening_hours||'',wiki:t.wikipedia||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}
-async function claudeJSON(prompt){const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-  body:JSON.stringify({model:S.model,max_tokens:1500,messages:[{role:'user',content:prompt}]})});if(!res.ok)throw new Error(res.status+' '+(await res.text()).slice(0,160));
+async function claudeJSON(prompt){const res=await fetchT('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+  body:JSON.stringify({model:S.model,max_tokens:1500,messages:[{role:'user',content:prompt}]})},90000);if(!res.ok)throw new Error(res.status+' '+(await res.text()).slice(0,160));
   const j=await res.json();const t=(j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('');return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1))}
 function routeCard(){const r=st.route;const d=document.createElement('div');d.className='item route';const m=document.createElement('div');m.className='meta';m.textContent='Route · '+Math.round(r.km*10)/10+' km walking · about '+r.mins+' min with stops';
   const h=document.createElement('b');h.textContent=r.title;const sm=document.createElement('div');sm.className='why';sm.textContent=r.summary||'';const ol=document.createElement('ol');
@@ -277,13 +282,13 @@ function updateNext(){const c=$('cNext'),r=st.route;if(!r||!st.pos||r.next>=r.st
 function clearRoute(){st.route=null;routeLayer?.remove();routeLayer=null;$('feed').querySelector('.route')?.remove();$('cNext').hidden=true}
 async function planRoute(){unlockAudio();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
   const btn=$('routeBtn');btn.textContent='Planning…';btn.disabled=true;
-  try{if(!st.pos)await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(g=>{onPos(g);ok()},no,{enableHighAccuracy:true,timeout:20000}));
+  try{btn.textContent='Finding you…';if(!st.pos)await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(g=>{onPos(g);ok()},no,{enableHighAccuracy:true,timeout:20000}));
     const p=st.pos,R2=1200;const q=`[out:json][timeout:20];(nwr(around:${R2},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|gallery"][name];nwr(around:${R2},${p.lat},${p.lon})[historic][name];nwr(around:${R2},${p.lat},${p.lon})[amenity=place_of_worship][name][wikidata];nwr(around:${R2},${p.lat},${p.lon})[amenity=marketplace][name];nwr(around:${R2},${p.lat},${p.lon})[leisure=park][name];);out tags bb 150;`;
-    const j=await (await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)})).json();
+    btn.textContent='Finding places…';const j=await overpass(q,20000);
     const seen=new Set();let c=j.elements.map(poiFrom).filter(o=>o&&!seen.has(o.name)&&seen.add(o.name));c.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});
     c=c.sort((a,b)=>(b.score-a.score)||(a.d-b.d)).slice(0,40);if(c.length<3)throw new Error('not enough named places nearby to plan a route');
     const list=c.map((o,i)=>`${i}. ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}] x=${Math.round(o.d*Math.sin(rad(o.b)))}m east, y=${Math.round(o.d*Math.cos(rad(o.b)))}m north${o.hours?', hours: '+o.hours:''}${o.score>=3?', well known':''}`).join('\n');
-    add('q','Plan me a walk for the next hour','You');
+    add('q','Plan me a walk for the next hour','You');btn.textContent='Planning with Claude…';
     const plan=await claudeJSON(`Plan a walking route for the next 60 minutes starting from my position (x=0, y=0). Local time is ${new Date().toLocaleString()} at ${st.areaFull||'my location'}.
 Walking pace is about 4.5 km/h. Total time including time spent at stops must be about 60 minutes. Pick 3 to 6 stops from the list, ordered so the walk flows without backtracking (use the x/y offsets in metres). Consider time of day and any opening hours given; if a place is likely closed by the time I arrive, skip it. Prefer variety and the best-known places.
 Candidates:
@@ -292,7 +297,7 @@ Reply with JSON only, no other text: {"title":"short route name","summary":"one 
     const stops=(plan.stops||[]).map(x=>c[x.i]&&{...c[x.i],minutes:Math.max(1,+x.minutes||5),why:x.why||''}).filter(Boolean);if(!stops.length)throw new Error('the plan had no usable stops');
     let line=[[p.lat,p.lon],...stops.map(o=>[o.lat,o.lon])],km=0,straight=true;
     try{const coords=[[p.lon,p.lat],...stops.map(o=>[o.lon,o.lat])].map(a=>a.join(',')).join(';');
-      const rr=await (await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coords}?overview=full&geometries=geojson`)).json();
+      btn.textContent='Mapping the walk…';const rr=await (await fetchT(`https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coords}?overview=full&geometries=geojson`,{},12000)).json();
       if(rr.routes?.[0]){line=rr.routes[0].geometry.coordinates.map(([x,y])=>[y,x]);km=rr.routes[0].distance/1000;straight=false}}catch(e){}
     if(straight)for(let i=1;i<line.length;i++)km+=dist({lat:line[i-1][0],lon:line[i-1][1]},{lat:line[i][0],lon:line[i][1]})/1000*1.3;
     const mins=Math.round(km/4.5*60+stops.reduce((a,o)=>a+o.minutes,0));
@@ -300,7 +305,7 @@ Reply with JSON only, no other text: {"title":"short route name","summary":"one 
     stops.forEach(o=>{if(!st.pois.some(x=>x.id===o.id))st.pois.push(o)});updatePois();drawRoute();
     if(map)map.fitBounds(L.latLngBounds(line),{padding:[30,30]});follow=false;
     const n=stops[0];say(`${st.route.title}. About ${mins} minutes, ${stops.length} stops. First stop: ${n.name}, ${Math.round(n.d)} metres ${relDir(n.b)}.`);
-  }catch(e){add('err','Could not plan a route: '+e.message,'Route')}finally{btn.textContent='Route';btn.disabled=false}}
+  }catch(e){add('err','Could not plan a route: '+(e.name==='AbortError'?'Claude took too long, try again or pick Haiku in Settings':e.message||e),'Route')}finally{btn.textContent='Route';btn.disabled=false}}
 $('routeBtn').onclick=planRoute;
 function routeArrival(){const r=st.route;if(!r||r.next>=r.stops.length||!st.pos||st.pos.acc>45)return false;const n=r.stops[r.next];n.d=dist(st.pos,n);n.b=bearing(st.pos,n);
   if(!arrived(n,st.pos)||Date.now()-st.lastAuto<30000||st.busy||speaking())return false;
@@ -356,9 +361,9 @@ async function hereNow(){unlockAudio();if(!S.key){openSettings();add('err','Add 
   if(st.busy){hush();await new Promise(r=>setTimeout(r,400))}
   const go=async()=>{const p=st.pos;st.lastAuto=Date.now();add('q','What is right here?','You');
     let spot='',close=[];
-    try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
+    try{const r=await fetchT(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
       spot=[j.name&&j.name!==a.road?j.name:'',[a.house_number,a.road].filter(Boolean).join(' '),a.neighbourhood||a.quarter||a.suburb].filter(Boolean).join(', ')}catch(e){}
-    try{const q=`[out:json][timeout:10];nwr(around:45,${p.lat},${p.lon})[name];out center tags 40;`;const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});const j=await r.json();
+    try{const q=`[out:json][timeout:10];nwr(around:45,${p.lat},${p.lon})[name];out center tags 40;`;const j=await overpass(q,10000);
       close=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat==null)return null;if(t.highway&&!t.historic)return null;
         const o={name:t['name:en']||t.name,kind:(t.amenity||t.shop||t.tourism||t.historic||t.building||t.leisure||t.office||'place').replace(/_/g,' '),lat,lon};o.d=dist(p,o);o.b=bearing(p,o);return o}).filter(Boolean).sort((x,y)=>x.d-y.d).slice(0,10)}catch(e){}
     const list=close.map(o=>`- ${o.name} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}`).join('\n')||'- nothing named within 45 m in OpenStreetMap';
