@@ -216,9 +216,9 @@ async function claude(userText,{image,auto,len:LEN}={}){if(auto&&!st.busy&&S.key
   const content=[];if(image)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:image}});
   content.push({type:'text',text:`CONTEXT\n${context()}\n\nREQUEST\n${userText}\n\nAnswer in ${len}.`});
   const msgs=[...st.history.slice(-6),{role:'user',content}];
-  const out=add(auto?'':'q','…',auto?'Guide':'Answer');let full='',buf='';
+  const out=add(auto?'':'q','…',auto?'Guide':'Answer');let full='',buf='',stop='';
   try{const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ctrl.signal,headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:S.model,max_tokens:700,system:SYSTEM,stream:true,messages:msgs})});
+      body:JSON.stringify({model:S.model,max_tokens:1500,system:SYSTEM,stream:true,messages:msgs})});
     if(!res.ok){const t=await res.text();throw new Error(res.status+' '+t.slice(0,200))}
     const rd=res.body.getReader(),dec=new TextDecoder();let pend='';
     for(;;){const {done,value}=await rd.read();if(done)break;pend+=dec.decode(value,{stream:true});let i;
@@ -226,11 +226,14 @@ async function claude(userText,{image,auto,len:LEN}={}){if(auto&&!st.busy&&S.key
         let ev;try{ev=JSON.parse(line.slice(5))}catch(e){continue}
         if(ev.type==='content_block_delta'&&ev.delta?.type==='text_delta'){full+=ev.delta.text;buf+=ev.delta.text;out.textContent=full;
           let m;while((m=buf.match(/^([\s\S]*?[.!?])(\s+)/))){say(m[1]);buf=buf.slice(m[0].length)}}
+        if(ev.type==='message_delta'&&ev.delta?.stop_reason)stop=ev.delta.stop_reason;
         if(ev.type==='error')throw new Error(ev.error?.message||'stream error')}}
     if(buf.trim())say(buf);
+    if(stop==='max_tokens'){out.textContent=full+' … (cut off: answer hit the length limit)'}
+    else if(!stop){out.textContent=full+' … (connection dropped before the end)'}
     st.history.push({role:'user',content:userText+' [at '+(st.area||'current spot')+']'},{role:'assistant',content:full||'(no answer)'});
     if(st.history.length>12)st.history=st.history.slice(-12);
-  }catch(e){if(e.name!=='AbortError'){out.parentNode.classList.add('err');out.textContent='Claude error: '+e.message}}
+  }catch(e){if(e.name==='AbortError'){out.textContent=(full||'')+' … (stopped)'}else{out.parentNode.classList.add('err');out.textContent='Claude error: '+e.message}}
   finally{st.busy=false;st.ctrl=null}}
 
 // ---------- auto narration ----------
