@@ -237,7 +237,7 @@ function lookAhead(){if(!S.auto||!st.on||st.busy||speaking())return;const gap=GA
   if(S.chat!=='quiet'&&st.lastAutoPos&&dist(st.pos,st.lastAutoPos)>500&&Date.now()-st.lastAuto>gap*2)narrate('roam')}
 // ---------- sensors ----------
 function onPos(g){const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy};
-  let raw=null;if(c.speed!=null&&!isNaN(c.speed))raw=c.speed;else if(prev&&st.posTs&&c.accuracy<25){const dt=(g.timestamp-st.posTs)/1000;if(dt>=2)raw=dist(prev,st.pos)/dt}
+  let raw=null;if(c.speed!=null&&!isNaN(c.speed))raw=c.speed;else if(prev&&st.posTs&&c.accuracy<25){const dt=(g.timestamp-st.posTs)/1000,dd=dist(prev,st.pos);if(dt>=3)raw=dd<Math.max(15,2*c.accuracy)?Math.min(dd/dt,1.4):dd/dt}
   if(raw!=null){raw=Math.min(raw,40);st.vs=st.vs==null?raw:st.vs*0.75+raw*0.25}st.speed=st.vs||0;st.posTs=g.timestamp;
   if(c.heading!=null&&!isNaN(c.heading))st.gpsHeading=c.heading;
   chip('cGps','GPS ±'+Math.round(c.accuracy)+' m',c.accuracy<30?'ok':c.accuracy>80?'bad':'');chip('cMode',mode());
