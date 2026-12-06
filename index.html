@@ -69,6 +69,8 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
   <select id="model"><option value="claude-sonnet-5-5">Sonnet 5.5 (balanced)</option><option value="claude-haiku-5-5">Haiku 5.5 (fastest, cheapest)</option><option value="claude-opus-5-5">Opus 5.5 (richest)</option></select>
   <label for="detail">Story length</label>
   <select id="detail"><option value="short">Short (2–3 sentences)</option><option value="rich" selected>Rich (4–6 sentences)</option></select>
+  <label for="chat">How often it talks on its own</label>
+  <select id="chat"><option value="quiet">Quiet: major sights only, at most every 5 min</option><option value="normal" selected>Normal: notable places, at most every 3 min</option><option value="chatty">Chatty: anything interesting, every 90 s</option></select>
   <label for="rate">Voice speed</label>
   <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1">
   <div class="row" style="margin-top:12px"><input id="auto" type="checkbox" checked><label for="auto" style="margin:0">Narrate automatically as I move</label></div>
@@ -112,18 +114,18 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 {
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem('ats_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('ats_'+k,JSON.stringify(v))}catch(e){}}};
-const S={key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true)};
+const S={key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true),chat:store.get('chat','normal')};
 const st={on:false,pos:null,heading:null,gpsHeading:null,speed:0,area:'',areaFull:'',pois:[],poiAt:null,poiTs:0,geoAt:null,spoken:new Set(),history:[],lastAuto:0,lastAutoPos:null,busy:false,watch:null,wake:null,ctrl:null};
 
 // ---------- geometry ----------
 const R=6371000,rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI;
 function dist(a,b){const dφ=rad(b.lat-a.lat),dλ=rad(b.lon-a.lon);const x=Math.sin(dφ/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dλ/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 function bearing(a,b){const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat));const x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));return (deg(Math.atan2(y,x))+360)%360}
-const facing=()=>st.speed>1&&st.gpsHeading!=null?st.gpsHeading:st.heading;
+const facing=()=>(st.vs||0)>1&&st.gpsHeading!=null?st.gpsHeading:st.heading;
 function relDir(b){const h=facing();if(h==null)return compass(b);const r=((b-h)+540)%360-180;const a=Math.abs(r),side=r<0?'left':'right';
   if(a<25)return 'straight ahead';if(a<65)return 'ahead on your '+side;if(a<115)return 'on your '+side;if(a<155)return 'behind you on the '+side;return 'behind you'}
 function compass(b){return ['north','north-east','east','south-east','south','south-west','west','north-west'][Math.round(b/45)%8]+' of you'}
-function mode(){const v=st.speed;if(v<0.6)return 'standing';if(v<2.6)return 'walking';if(v<7)return 'cycling or slow traffic';return 'in a vehicle'}
+function mode(){const v=st.vs||0;if(v<0.6)return 'standing';if(v<2.6)return 'walking';if(v<7)return 'cycling or slow traffic';return 'in a vehicle'}
 
 // ---------- UI ----------
 function chip(id,txt,cls){const c=$(id);c.textContent=txt;c.className='chip'+(cls?' '+cls:'')}
@@ -180,14 +182,14 @@ async function refreshPlaces(force){const p=st.pos;if(!p)return;if(!force&&st.po
   const q=`[out:json][timeout:15];(nwr(around:${r},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|artwork|gallery"];nwr(around:${r},${p.lat},${p.lon})[historic][name];nwr(around:${r},${p.lat},${p.lon})[amenity~"place_of_worship|marketplace"][name];nwr(around:${r},${p.lat},${p.lon})[leisure=park][name];nwr(around:${r},${p.lat},${p.lon})[man_made~"tower|bridge"][name];);out center tags 60;`;
   try{const res=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});const j=await res.json();
     st.pois=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;const name=t['name:en']||t.name;if(!name||lat==null)return null;
-      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,wiki:t.wikipedia||''}}).filter(Boolean);
+      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,wiki:t.wikipedia||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}).filter(Boolean);
     updatePois();}catch(e){add('err','Could not load nearby places: '+e.message,'OpenStreetMap')}}
 function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);chip('cPois',st.pois.length+' places');drawRing();updateMap()}
 async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<120))return;st.geoAt={...p};
   try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
     const area=a.neighbourhood||a.quarter||a.suburb||a.city_district||a.village||a.town||a.city||'';const prev=st.area;st.area=area;
     st.areaFull=[a.road,a.neighbourhood||a.quarter,a.suburb,a.city||a.town,a.country].filter(Boolean).join(', ');$('area').textContent=st.areaFull||'Somewhere';
-    if(st.on&&S.auto&&prev&&area&&prev!==area)narrate('area',`I've just entered ${area}.`)}catch(e){}}
+    if(st.on&&S.auto&&prev&&area&&prev!==area&&Date.now()-st.lastAuto>(GAP[S.chat]||180000))narrate('area',`I've just entered ${area}.`)}catch(e){}}
 
 // ---------- context + Claude ----------
 function context(){const p=st.pos;if(!p)return `Local time: ${new Date().toLocaleString()}\nLocation: unknown (no GPS fix yet). Say so if location matters.`;const h=facing();const lines=[`Local time: ${new Date().toLocaleString()}`,`Position: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (±${Math.round(p.acc)} m)`,`Address: ${st.areaFull||'unknown'}`,`Moving: ${mode()} at ${(st.speed*3.6).toFixed(0)} km/h`,`Facing: ${h==null?'unknown, so do not give left or right':Math.round(h)+'° (directions below already account for this)'}`];
@@ -227,15 +229,16 @@ function narrate(kind,extra){if(st.busy||speaking())return;st.lastAuto=Date.now(
     area:`${extra} Tell me what this area is known for and what to look out for.`,
     roam:'I have kept moving. Tell me something interesting about what is around me now.'};
   claude(prompts[kind]||extra,{auto:true})}
-function lookAhead(){if(!S.auto||!st.on||st.busy||speaking()||Date.now()-st.lastAuto<45000)return;const h=facing();
-  const reach=st.speed>7?350:st.speed>2.6?200:120;
-  const t=st.pois.find(o=>!st.spoken.has(o.id)&&o.d<reach&&(h==null?o.d<60:Math.abs(((o.b-h)+540)%360-180)<55));
+const GAP={quiet:300000,normal:180000,chatty:90000},MINSCORE={quiet:3,normal:2,chatty:1};
+function lookAhead(){if(!S.auto||!st.on||st.busy||speaking())return;const gap=GAP[S.chat]||180000;if(Date.now()-st.lastAuto<gap)return;const h=facing(),v=st.vs||0;
+  const reach=v>7?300:v>2.6?150:70;
+  const t=st.pois.find(o=>!st.spoken.has(o.id)&&(o.score||0)>=(MINSCORE[S.chat]||2)&&o.d<reach&&o.d>8&&(h==null?o.d<40:Math.abs(((o.b-h)+540)%360-180)<45));
   if(t){st.spoken.add(t.id);updateMap();st.lastAuto=Date.now();claude(`${t.name} [${t.kind}] is about ${Math.round(t.d)} m away, ${relDir(t.b)}. Tell me about it now, before I reach it, and tell me what to look for.`,{auto:true});return}
-  if(st.lastAutoPos&&dist(st.pos,st.lastAutoPos)>350&&Date.now()-st.lastAuto>240000)narrate('roam')}
-
+  if(S.chat!=='quiet'&&st.lastAutoPos&&dist(st.pos,st.lastAutoPos)>500&&Date.now()-st.lastAuto>gap*2)narrate('roam')}
 // ---------- sensors ----------
 function onPos(g){const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy};
-  st.speed=c.speed!=null&&!isNaN(c.speed)?c.speed:(prev&&st.posTs?dist(prev,st.pos)/((g.timestamp-st.posTs)/1000||1):0);st.posTs=g.timestamp;
+  let raw=null;if(c.speed!=null&&!isNaN(c.speed))raw=c.speed;else if(prev&&st.posTs&&c.accuracy<25){const dt=(g.timestamp-st.posTs)/1000;if(dt>=2)raw=dist(prev,st.pos)/dt}
+  if(raw!=null){raw=Math.min(raw,40);st.vs=st.vs==null?raw:st.vs*0.75+raw*0.25}st.speed=st.vs||0;st.posTs=g.timestamp;
   if(c.heading!=null&&!isNaN(c.heading))st.gpsHeading=c.heading;
   chip('cGps','GPS ±'+Math.round(c.accuracy)+' m',c.accuracy<30?'ok':c.accuracy>80?'bad':'');chip('cMode',mode());
   updatePois();updateMap();refreshPlaces();refreshArea();
@@ -271,9 +274,9 @@ $('camIn').onchange=async()=>{const f=$('camIn').files[0];$('camIn').value='';if
   const data=c.toDataURL('image/jpeg',0.8).split(',')[1];const q=$('askTxt').value.trim()||'What is this I am looking at? Use my location to identify it if you can.';$('askTxt').value='';add('q','Photo: '+q,'You');claude(q,{image:data})};
 
 // ---------- settings ----------
-function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding}
+function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding;$('chat').value=S.chat}
 $('setBtn').onclick=()=>$('settings').classList.contains('open')?$('settings').classList.remove('open'):openSettings();
-$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
+$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
 $('startBtn').onclick=()=>st.on?stop():start();
 $('hushBtn').onclick=hush;
 if(!S.key)openSettings();
