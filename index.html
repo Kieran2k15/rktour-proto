@@ -34,6 +34,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 .fig svg#ring{position:absolute;inset:0;width:100%;height:100%;display:none}
 .fig.compass svg#ring{display:block}.fig.compass #map{visibility:hidden}
 #map{position:absolute;inset:0;background:#1a1510}
+#map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
 .fig{height:min(52vh,420px)}
 .figbtns{position:absolute;right:10px;top:10px;z-index:500;display:flex;flex-direction:column;gap:8px}
 .figbtns button{min-height:40px;padding:0 12px;font-size:14px;background:rgba(31,25,19,.92)}
@@ -136,7 +137,7 @@ new ResizeObserver(drawRing).observe($('ring'));
 // ---------- map ----------
 let map=null,meMk=null,accC=null,follow=true;const poiMk=new Map();
 function initMap(){if(map||!window.L)return;map=L.map('map',{zoomControl:false,attributionControl:true}).setView([18.7877,98.9931],16);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:20,subdomains:'abcd',attribution:'&copy; OpenStreetMap contributors &copy; CARTO'}).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
   map.on('dragstart',()=>{follow=false;$('centerBtn').style.borderColor='#f2a33a'})}
 function meIcon(h){return L.divIcon({className:'',iconSize:[34,34],iconAnchor:[17,17],html:`<div class="me"><svg width="34" height="34" viewBox="-17 -17 34 34" style="transform:rotate(${h??0}deg)">${h==null?'':'<path d="M0 -16 L7 -4 L-7 -4Z" fill="#f2a33a" opacity=".9"/>'}<circle r="7" fill="#f2a33a" stroke="#14100c" stroke-width="3"/></svg></div>`})}
 function updateMap(){initMap();if(!map)return;const p=st.pos;
