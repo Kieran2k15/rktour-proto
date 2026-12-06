@@ -52,7 +52,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
   <button id="setBtn" aria-label="Settings">Settings</button>
 </header>
 <div class="chips"><span class="chip" id="cGps">GPS –</span><span class="chip" id="cHead">Heading –</span><span class="chip" id="cMode">Mode –</span><span class="chip" id="cPois">0 places</span></div>
-<div class="fig" id="fig"><div id="map"></div><svg id="ring"></svg><div class="figbtns"><button id="viewBtn">Compass</button><button id="centerBtn">Recenter</button></div></div>
+<div class="fig" id="fig"><div id="map"></div><svg id="ring"></svg><div class="figbtns"><button id="viewBtn">Compass</button><button id="centerBtn">Recenter</button><button id="pocketBtn">Pocket</button></div></div>
 
 <style>
 #settings{display:none;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
@@ -72,6 +72,7 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
   <label for="rate">Voice speed</label>
   <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1">
   <div class="row" style="margin-top:12px"><input id="auto" type="checkbox" checked><label for="auto" style="margin:0">Narrate automatically as I move</label></div>
+  <div class="row" style="margin-top:12px"><input id="ding" type="checkbox" checked><label for="ding" style="margin:0">Chime and vibrate before each story</label></div>
   <p class="note">Calls go straight from this phone to Anthropic's API using your key. Nearby places come from OpenStreetMap. Keep the screen on: browsers pause GPS when it's locked.</p>
   <button id="saveSet" style="width:100%;margin-top:8px">Save</button>
 </section>
@@ -94,6 +95,8 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 #startBtn{background:var(--acc);color:#1d1206;border:0;font-weight:600}
 #startBtn.on{background:var(--card);color:var(--acc);border:1px solid var(--acc)}
 #micBtn.live{background:var(--bad);color:#fff;border-color:var(--bad)}
+#pocket{position:fixed;inset:0;z-index:9999;background:#000;display:grid;place-items:center;touch-action:manipulation}#pocket[hidden]{display:none}
+#pocket p{color:#222;font-size:14px;margin:0}
 </style>
 <div class="dock"><div class="in">
   <button id="startBtn">Start tour</button>
@@ -101,6 +104,7 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
   <button id="camBtn" aria-label="Ask about a photo">Photo</button>
   <button id="hushBtn" aria-label="Stop speaking">Hush</button>
 </div></div>
+<div id="pocket" hidden><p>Tour running. Double-tap to wake.</p></div>
 <input id="camIn" type="file" accept="image/*" capture="environment" hidden>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -108,7 +112,7 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 {
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem('ats_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('ats_'+k,JSON.stringify(v))}catch(e){}}};
-const S={key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true)};
+const S={key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true)};
 const st={on:false,pos:null,heading:null,gpsHeading:null,speed:0,area:'',areaFull:'',pois:[],poiAt:null,poiTs:0,geoAt:null,spoken:new Set(),history:[],lastAuto:0,lastAutoPos:null,busy:false,watch:null,wake:null,ctrl:null};
 
 // ---------- geometry ----------
@@ -154,6 +158,16 @@ $('viewBtn').onclick=()=>{const f=$('fig');f.classList.toggle('compass');$('view
 $('centerBtn').onclick=()=>{follow=true;$('centerBtn').style.borderColor='';if(st.pos&&map)map.setView([st.pos.lat,st.pos.lon],Math.max(map.getZoom(),16))};
 setTimeout(initMap,0);
 
+// ---------- alert + pocket ----------
+let actx=null;
+function unlockAudio(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume()}catch(e){}}
+function chime(){if(!S.ding)return;try{navigator.vibrate?.([70,50,70])}catch(e){}
+  if(!actx)return;const t=actx.currentTime;[[880,0],[1320,.16]].forEach(([f,d])=>{const o=actx.createOscillator(),g=actx.createGain();o.type='sine';o.frequency.value=f;
+    g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.25,t+d+.02);g.gain.exponentialRampToValueAtTime(.001,t+d+.45);o.connect(g).connect(actx.destination);o.start(t+d);o.stop(t+d+.5)})}
+let lastTap=0;
+$('pocketBtn').onclick=()=>{$('pocket').hidden=false};
+$('pocket').addEventListener('pointerup',()=>{const n=Date.now();if(n-lastTap<400){$('pocket').hidden=true;lastTap=0}else lastTap=n});
+
 // ---------- speech out ----------
 let queue=0;
 function say(t){if(!t.trim()||!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t.trim());u.rate=+S.rate;u.lang='en-US';queue++;u.onend=u.onerror=()=>{queue--};speechSynthesis.speak(u)}
@@ -184,7 +198,7 @@ Be specific and vivid: history, why things look the way they do, local life, wha
 Directions: only use the relative directions given in the context (they come from the phone's compass). Never invent left or right. If facing is unknown, use compass directions or landmarks.
 Be honest: if you are not sure what something is, say so briefly. Do not invent opening hours or prices.
 Do not repeat stories marked already covered or told in earlier turns.`;
-async function claude(userText,{image,auto}={}){if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
+async function claude(userText,{image,auto}={}){if(auto&&!st.busy&&S.key)chime();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
   if(st.busy)return;st.busy=true;hush();const ctrl=new AbortController();st.ctrl=ctrl;
   const len=auto?(S.detail==='short'?'2 to 3 sentences':'4 to 6 sentences'):(S.detail==='short'?'2 to 4 sentences':'up to 8 sentences');
   const content=[];if(image)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:image}});
@@ -230,7 +244,7 @@ function onOrient(e){let h=null;if(e.webkitCompassHeading!=null)h=e.webkitCompas
   if(h==null)return;st.heading=h;chip('cHead','Facing '+['N','NE','E','SE','S','SW','W','NW'][Math.round(h/45)%8],'ok');const now=Date.now();if(now-(st.drawAt||0)>150){st.drawAt=now;drawRing();const sv=meMk?.getElement()?.querySelector('svg');if(sv)sv.style.transform=`rotate(${facing()??0}deg)`}}
 async function start(){if(!S.key){openSettings();add('err','Add your Claude API key in Settings, then tap Start.','Setup');return}
   if(!('geolocation' in navigator)){add('err','This browser has no GPS access.','Setup');return}
-  st.on=true;$('area').textContent='Finding you…';$('startBtn').textContent='Stop tour';$('startBtn').classList.add('on');say('Starting the tour.');
+  unlockAudio();st.on=true;$('area').textContent='Finding you…';$('startBtn').textContent='Stop tour';$('startBtn').classList.add('on');say('Starting the tour.');
   try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
   addEventListener('deviceorientationabsolute',onOrient);addEventListener('deviceorientation',onOrient);
   st.watch=navigator.geolocation.watchPosition(onPos,e=>add('err','GPS: '+e.message,'Location'),{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
@@ -257,9 +271,9 @@ $('camIn').onchange=async()=>{const f=$('camIn').files[0];$('camIn').value='';if
   const data=c.toDataURL('image/jpeg',0.8).split(',')[1];const q=$('askTxt').value.trim()||'What is this I am looking at? Use my location to identify it if you can.';$('askTxt').value='';add('q','Photo: '+q,'You');claude(q,{image:data})};
 
 // ---------- settings ----------
-function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto}
+function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding}
 $('setBtn').onclick=()=>$('settings').classList.contains('open')?$('settings').classList.remove('open'):openSettings();
-$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
+$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
 $('startBtn').onclick=()=>st.on?stop():start();
 $('hushBtn').onclick=hush;
 if(!S.key)openSettings();
