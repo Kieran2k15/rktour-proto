@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14100c">
+<title>Ask the Street</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm guide in your pocket. IDEA: a temple-gate signboard, teak and saffron.
+   PICTURE: the live compass ring with nearby places around you. COLOUR: teak night, saffron accent.
+   TYPE: Fraunces titles, Inter body. LAYOUT: one column, big thumb controls at the bottom. */
+:root{--bg:#14100c;--card:#1f1913;--line:#3a2f24;--ink:#f4ece0;--mute:#b3a594;--acc:#f2a33a;--ok:#7fc8a0;--bad:#ff7a63}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:150px}
+h1{font:600 26px/1.1 Fraunces,Georgia,serif;margin:0}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:14px;min-height:48px;padding:0 16px;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.wrap{max-width:640px;margin:0 auto;padding:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+#area{color:var(--acc);font-weight:600;margin-top:4px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font-size:13px;padding:3px 10px;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
+.chip.ok{color:var(--ok)}.chip.bad{color:var(--bad)}
+.fig{position:relative;height:260px;margin:14px 0;background:radial-gradient(circle at 50% 50%,#2a2118 0,#14100c 70%);border-radius:20px;border:1px solid var(--line);overflow:hidden}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+</style>
+<div class="wrap">
+<header>
+  <div><h1>Ask the Street</h1><div id="area">Not started</div></div>
+  <button id="setBtn" aria-label="Settings">Settings</button>
+</header>
+<div class="chips"><span class="chip" id="cGps">GPS –</span><span class="chip" id="cHead">Heading –</span><span class="chip" id="cMode">Mode –</span><span class="chip" id="cPois">0 places</span></div>
+<div class="fig" id="fig"><svg id="ring"></svg></div>
+
+<style>
+#settings{display:none;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+#settings.open{display:block}
+label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:16px}
+.row{display:flex;gap:10px;align-items:center}.row input[type=checkbox]{width:22px;min-height:22px}
+.note{font-size:13px;color:var(--mute)}
+</style>
+<section id="settings">
+  <label for="key">Claude API key (stored only on this phone)</label>
+  <input id="key" type="password" autocomplete="off" placeholder="sk-ant-...">
+  <label for="model">Model</label>
+  <select id="model"><option value="claude-sonnet-5-5">Sonnet 5.5 (balanced)</option><option value="claude-haiku-5-5">Haiku 5.5 (fastest, cheapest)</option><option value="claude-opus-5-5">Opus 5.5 (richest)</option></select>
+  <label for="detail">Story length</label>
+  <select id="detail"><option value="short">Short (2–3 sentences)</option><option value="rich" selected>Rich (4–6 sentences)</option></select>
+  <label for="rate">Voice speed</label>
+  <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1">
+  <div class="row" style="margin-top:12px"><input id="auto" type="checkbox" checked><label for="auto" style="margin:0">Narrate automatically as I move</label></div>
+  <p class="note">Calls go straight from this phone to Anthropic's API using your key. Nearby places come from OpenStreetMap. Keep the screen on: browsers pause GPS when it's locked.</p>
+  <button id="saveSet" style="width:100%;margin-top:8px">Save</button>
+</section>
+
+<style>
+#ask{display:flex;gap:8px;margin-bottom:14px}#ask input{flex:1}
+#feed{display:grid;gap:10px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.item .meta{font-size:13px;color:var(--mute);margin-bottom:4px}
+.item.q{border-color:#5a4630}.item.err{border-color:var(--bad);color:var(--bad)}
+.empty{color:var(--mute);text-align:center;padding:20px}
+</style>
+<form id="ask"><input id="askTxt" placeholder="Ask about anything around you…" aria-label="Question"><button>Ask</button></form>
+<div id="feed"><div class="empty">Tap Start. Give location and compass access, then walk.</div></div>
+</div>
+
+<style>
+.dock{position:fixed;left:0;right:0;bottom:0;background:linear-gradient(transparent,var(--bg) 30%);padding:24px 16px calc(16px + env(safe-area-inset-bottom))}
+.dock .in{max-width:640px;margin:0 auto;display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:8px}
+#startBtn{background:var(--acc);color:#1d1206;border:0;font-weight:600}
+#startBtn.on{background:var(--card);color:var(--acc);border:1px solid var(--acc)}
+#micBtn.live{background:var(--bad);color:#fff;border-color:var(--bad)}
+</style>
+<div class="dock"><div class="in">
+  <button id="startBtn">Start tour</button>
+  <button id="micBtn" aria-label="Ask by voice">Talk</button>
+  <button id="camBtn" aria-label="Ask about a photo">Photo</button>
+  <button id="hushBtn" aria-label="Stop speaking">Hush</button>
+</div></div>
+<input id="camIn" type="file" accept="image/*" capture="environment" hidden>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem('ats_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('ats_'+k,JSON.stringify(v))}catch(e){}}};
+const S={key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true)};
+const st={on:false,pos:null,heading:null,gpsHeading:null,speed:0,area:'',areaFull:'',pois:[],poiAt:null,poiTs:0,geoAt:null,spoken:new Set(),history:[],lastAuto:0,lastAutoPos:null,busy:false,watch:null,wake:null,ctrl:null};
+
+// ---------- geometry ----------
+const R=6371000,rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI;
+function dist(a,b){const dφ=rad(b.lat-a.lat),dλ=rad(b.lon-a.lon);const x=Math.sin(dφ/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dλ/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+function bearing(a,b){const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat));const x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));return (deg(Math.atan2(y,x))+360)%360}
+const facing=()=>st.speed>1&&st.gpsHeading!=null?st.gpsHeading:st.heading;
+function relDir(b){const h=facing();if(h==null)return compass(b);const r=((b-h)+540)%360-180;const a=Math.abs(r),side=r<0?'left':'right';
+  if(a<25)return 'straight ahead';if(a<65)return 'ahead on your '+side;if(a<115)return 'on your '+side;if(a<155)return 'behind you on the '+side;return 'behind you'}
+function compass(b){return ['north','north-east','east','south-east','south','south-west','west','north-west'][Math.round(b/45)%8]+' of you'}
+function mode(){const v=st.speed;if(v<0.6)return 'standing';if(v<2.6)return 'walking';if(v<7)return 'cycling or slow traffic';return 'in a vehicle'}
+
+// ---------- UI ----------
+function chip(id,txt,cls){const c=$(id);c.textContent=txt;c.className='chip'+(cls?' '+cls:'')}
+function add(kind,text,meta){const f=$('feed');const e=f.querySelector('.empty');if(e)e.remove();const d=document.createElement('div');d.className='item '+kind;const m=document.createElement('div');m.className='meta';m.textContent=(meta||'')+' · '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});const p=document.createElement('div');p.textContent=text;d.append(m,p);f.prepend(d);return p}
+function drawRing(){const s=$('ring'),W=s.clientWidth,H=s.clientHeight,cx=W/2,cy=H/2,r=Math.min(W,H)/2-18,h=facing()||0;
+  const max=Math.max(150,...st.pois.slice(0,12).map(p=>p.d));let g=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#3a2f24"/><circle cx="${cx}" cy="${cy}" r="${r/2}" fill="none" stroke="#2a2118" stroke-dasharray="3 5"/>`;
+  g+=`<path d="M${cx} ${cy-14} L${cx+8} ${cy+8} L${cx} ${cy+3} L${cx-8} ${cy+8}Z" fill="#f2a33a"/>`;
+  const nA=rad(-h);g+=`<text x="${cx+Math.sin(nA)*(r+10)}" y="${cy-Math.cos(nA)*(r+10)+4}" fill="#b3a594" font-size="12" text-anchor="middle">N</text>`;
+  st.pois.slice(0,12).forEach(p=>{const a=rad(p.b-h),rr=r*Math.min(1,p.d/max),x=cx+Math.sin(a)*rr,y=cy-Math.cos(a)*rr;const said=st.spoken.has(p.id);
+    g+=`<circle cx="${x}" cy="${y}" r="5" fill="${said?'#7f6a52':'#7fc8a0'}"/>`;if(W>340)g+=`<text x="${x+8}" y="${y+4}" fill="#f4ece0" font-size="11">${esc(p.name.slice(0,22))}</text>`});
+  s.innerHTML=g}
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+new ResizeObserver(drawRing).observe($('ring'));
+
+// ---------- speech out ----------
+let queue=0;
+function say(t){if(!t.trim()||!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t.trim());u.rate=+S.rate;u.lang='en-US';queue++;u.onend=u.onerror=()=>{queue--};speechSynthesis.speak(u)}
+const speaking=()=>queue>0||speechSynthesis.speaking;
+function hush(){try{speechSynthesis.cancel()}catch(e){}queue=0;if(st.ctrl)st.ctrl.abort()}
+
+// ---------- data ----------
+async function refreshPlaces(force){const p=st.pos;if(!p)return;if(!force&&st.poiAt&&dist(p,st.poiAt)<150&&Date.now()-st.poiTs<180000)return;
+  st.poiAt={...p};st.poiTs=Date.now();const r=st.speed>7?900:350;
+  const q=`[out:json][timeout:15];(nwr(around:${r},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|artwork|gallery"];nwr(around:${r},${p.lat},${p.lon})[historic][name];nwr(around:${r},${p.lat},${p.lon})[amenity~"place_of_worship|marketplace"][name];nwr(around:${r},${p.lat},${p.lon})[leisure=park][name];nwr(around:${r},${p.lat},${p.lon})[man_made~"tower|bridge"][name];);out center tags 60;`;
+  try{const res=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});const j=await res.json();
+    st.pois=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;const name=t['name:en']||t.name;if(!name||lat==null)return null;
+      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,wiki:t.wikipedia||''}}).filter(Boolean);
+    updatePois();}catch(e){add('err','Could not load nearby places: '+e.message,'OpenStreetMap')}}
+function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);chip('cPois',st.pois.length+' places');drawRing()}
+async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<120))return;st.geoAt={...p};
+  try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
+    const area=a.neighbourhood||a.quarter||a.suburb||a.city_district||a.village||a.town||a.city||'';const prev=st.area;st.area=area;
+    st.areaFull=[a.road,a.neighbourhood||a.quarter,a.suburb,a.city||a.town,a.country].filter(Boolean).join(', ');$('area').textContent=st.areaFull||'Somewhere';
+    if(st.on&&S.auto&&prev&&area&&prev!==area)narrate('area',`I've just entered ${area}.`)}catch(e){}}
+
+// ---------- context + Claude ----------
+function context(){const p=st.pos;if(!p)return `Local time: ${new Date().toLocaleString()}\nLocation: unknown (no GPS fix yet). Say so if location matters.`;const h=facing();const lines=[`Local time: ${new Date().toLocaleString()}`,`Position: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (±${Math.round(p.acc)} m)`,`Address: ${st.areaFull||'unknown'}`,`Moving: ${mode()} at ${(st.speed*3.6).toFixed(0)} km/h`,`Facing: ${h==null?'unknown, so do not give left or right':Math.round(h)+'° (directions below already account for this)'}`];
+  const near=st.pois.slice(0,15).map(o=>`- ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${st.spoken.has(o.id)?', already covered':''}`);
+  return lines.join('\n')+'\nNearby places from OpenStreetMap:\n'+(near.join('\n')||'- none found')}
+const SYSTEM=`You are a live audio tour guide speaking into a traveller's earphones as they move through a city. Your words are read aloud by text-to-speech, so write plain spoken sentences: no markdown, lists, emoji, headings or parentheses-heavy asides.
+Be specific and vivid: history, why things look the way they do, local life, what to notice right now. Prefer the neighbourhood's character and the nearest interesting thing over generic facts.
+Directions: only use the relative directions given in the context (they come from the phone's compass). Never invent left or right. If facing is unknown, use compass directions or landmarks.
+Be honest: if you are not sure what something is, say so briefly. Do not invent opening hours or prices.
+Do not repeat stories marked already covered or told in earlier turns.`;
+async function claude(userText,{image,auto}={}){if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
+  if(st.busy)return;st.busy=true;hush();const ctrl=new AbortController();st.ctrl=ctrl;
+  const len=auto?(S.detail==='short'?'2 to 3 sentences':'4 to 6 sentences'):(S.detail==='short'?'2 to 4 sentences':'up to 8 sentences');
+  const content=[];if(image)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:image}});
+  content.push({type:'text',text:`CONTEXT\n${context()}\n\nREQUEST\n${userText}\n\nAnswer in ${len}.`});
+  const msgs=[...st.history.slice(-6),{role:'user',content}];
+  const out=add(auto?'':'q','…',auto?'Guide':'Answer');let full='',buf='';
+  try{const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ctrl.signal,headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:S.model,max_tokens:700,system:SYSTEM,stream:true,messages:msgs})});
+    if(!res.ok){const t=await res.text();throw new Error(res.status+' '+t.slice(0,200))}
+    const rd=res.body.getReader(),dec=new TextDecoder();let pend='';
+    for(;;){const {done,value}=await rd.read();if(done)break;pend+=dec.decode(value,{stream:true});let i;
+      while((i=pend.indexOf('\n'))>=0){const line=pend.slice(0,i).trim();pend=pend.slice(i+1);if(!line.startsWith('data:'))continue;
+        let ev;try{ev=JSON.parse(line.slice(5))}catch(e){continue}
+        if(ev.type==='content_block_delta'&&ev.delta?.type==='text_delta'){full+=ev.delta.text;buf+=ev.delta.text;out.textContent=full;
+          let m;while((m=buf.match(/^([\s\S]*?[.!?])(\s+)/))){say(m[1]);buf=buf.slice(m[0].length)}}
+        if(ev.type==='error')throw new Error(ev.error?.message||'stream error')}}
+    if(buf.trim())say(buf);
+    st.history.push({role:'user',content:userText+' [at '+(st.area||'current spot')+']'},{role:'assistant',content:full||'(no answer)'});
+    if(st.history.length>12)st.history=st.history.slice(-12);
+  }catch(e){if(e.name!=='AbortError'){out.parentNode.classList.add('err');out.textContent='Claude error: '+e.message}}
+  finally{st.busy=false;st.ctrl=null}}
+
+// ---------- auto narration ----------
+function narrate(kind,extra){if(st.busy||speaking())return;st.lastAuto=Date.now();st.lastAutoPos={...st.pos};
+  const prompts={start:'I have just started the tour here. Tell me where I am and what this neighbourhood is known for, then point out one thing worth noticing nearby.',
+    area:`${extra} Tell me what this area is known for and what to look out for.`,
+    roam:'I have kept moving. Tell me something interesting about what is around me now.'};
+  claude(prompts[kind]||extra,{auto:true})}
+function lookAhead(){if(!S.auto||!st.on||st.busy||speaking()||Date.now()-st.lastAuto<45000)return;const h=facing();
+  const reach=st.speed>7?350:st.speed>2.6?200:120;
+  const t=st.pois.find(o=>!st.spoken.has(o.id)&&o.d<reach&&(h==null?o.d<60:Math.abs(((o.b-h)+540)%360-180)<55));
+  if(t){st.spoken.add(t.id);st.lastAuto=Date.now();claude(`${t.name} [${t.kind}] is about ${Math.round(t.d)} m away, ${relDir(t.b)}. Tell me about it now, before I reach it, and tell me what to look for.`,{auto:true});return}
+  if(st.lastAutoPos&&dist(st.pos,st.lastAutoPos)>350&&Date.now()-st.lastAuto>240000)narrate('roam')}
+
+// ---------- sensors ----------
+function onPos(g){const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy};
+  st.speed=c.speed!=null&&!isNaN(c.speed)?c.speed:(prev&&st.posTs?dist(prev,st.pos)/((g.timestamp-st.posTs)/1000||1):0);st.posTs=g.timestamp;
+  if(c.heading!=null&&!isNaN(c.heading))st.gpsHeading=c.heading;
+  chip('cGps','GPS ±'+Math.round(c.accuracy)+' m',c.accuracy<30?'ok':c.accuracy>80?'bad':'');chip('cMode',mode());
+  updatePois();refreshPlaces();refreshArea();
+  if(!prev&&st.on){setTimeout(()=>narrate('start'),2500)}else lookAhead()}
+function onOrient(e){let h=null;if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;else if(e.absolute&&e.alpha!=null)h=(360-e.alpha)%360;
+  if(h==null)return;st.heading=h;chip('cHead','Facing '+['N','NE','E','SE','S','SW','W','NW'][Math.round(h/45)%8],'ok');drawRing()}
+async function start(){if(!S.key){openSettings();add('err','Add your Claude API key in Settings, then tap Start.','Setup');return}
+  if(!('geolocation' in navigator)){add('err','This browser has no GPS access.','Setup');return}
+  st.on=true;$('area').textContent='Finding you…';$('startBtn').textContent='Stop tour';$('startBtn').classList.add('on');say('Starting the tour.');
+  try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
+  addEventListener('deviceorientationabsolute',onOrient);addEventListener('deviceorientation',onOrient);
+  st.watch=navigator.geolocation.watchPosition(onPos,e=>add('err','GPS: '+e.message,'Location'),{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
+  try{st.wake=await navigator.wakeLock?.request('screen')}catch(e){}}
+function stop(){st.on=false;hush();if(st.watch!=null)navigator.geolocation.clearWatch(st.watch);st.watch=null;st.pos=null;
+  $('startBtn').textContent='Start tour';$('startBtn').classList.remove('on');try{st.wake?.release()}catch(e){}}
+document.addEventListener('visibilitychange',async()=>{if(st.on&&document.visibilityState==='visible'){try{st.wake=await navigator.wakeLock?.request('screen')}catch(e){}}});
+
+// ---------- voice in ----------
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null;
+$('micBtn').onclick=()=>{if(!SR){add('err','Voice input needs Chrome. Type your question instead.','Talk');return}
+  if(rec){rec.stop();return}hush();rec=new SR();rec.lang='en-US';rec.interimResults=true;let final='';
+  rec.onresult=e=>{final='';let live='';for(const r of e.results){if(r.isFinal)final+=r[0].transcript;else live+=r[0].transcript}$('askTxt').value=final+live};
+  rec.onend=()=>{rec=null;$('micBtn').classList.remove('live');$('micBtn').textContent='Talk';const q=$('askTxt').value.trim();if(q){$('askTxt').value='';add('q',q,'You');ask(q)}};
+  rec.onerror=e=>add('err','Mic: '+e.error,'Talk');
+  rec.start();$('micBtn').classList.add('live');$('micBtn').textContent='Done'};
+function ask(q){if(!st.pos)add('err','No GPS fix yet, so I am answering without your location.','Location');claude(q)}
+$('ask').onsubmit=e=>{e.preventDefault();const q=$('askTxt').value.trim();if(!q)return;$('askTxt').value='';add('q',q,'You');ask(q)};
+
+// ---------- photo ----------
+$('camBtn').onclick=()=>$('camIn').click();
+$('camIn').onchange=async()=>{const f=$('camIn').files[0];$('camIn').value='';if(!f)return;
+  const img=await createImageBitmap(f);const k=Math.min(1,1024/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  const data=c.toDataURL('image/jpeg',0.8).split(',')[1];const q=$('askTxt').value.trim()||'What is this I am looking at? Use my location to identify it if you can.';$('askTxt').value='';add('q','Photo: '+q,'You');claude(q,{image:data})};
+
+// ---------- settings ----------
+function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto}
+$('setBtn').onclick=()=>$('settings').classList.contains('open')?$('settings').classList.remove('open'):openSettings();
+$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
+$('startBtn').onclick=()=>st.on?stop():start();
+$('hushBtn').onclick=hush;
+if(!S.key)openSettings();
+}
+</script>
+</body>
+</html>
