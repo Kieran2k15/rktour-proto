@@ -95,7 +95,8 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 
 <style>
 .dock{position:fixed;left:0;right:0;bottom:0;background:linear-gradient(transparent,var(--bg) 30%);padding:24px 16px calc(16px + env(safe-area-inset-bottom))}
-.dock .in{max-width:640px;margin:0 auto;display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:8px}
+.dock .in{max-width:640px;margin:0 auto;display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr 1fr;gap:6px}.dock button{padding:0 6px;font-size:15px}
+#hereBtn{border-color:var(--acc);color:var(--acc);font-weight:600}
 #startBtn{background:var(--acc);color:#1d1206;border:0;font-weight:600}
 #startBtn.on{background:var(--card);color:var(--acc);border:1px solid var(--acc)}
 #micBtn.live{background:var(--bad);color:#fff;border-color:var(--bad)}
@@ -104,6 +105,7 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 </style>
 <div class="dock"><div class="in">
   <button id="startBtn">Start tour</button>
+  <button id="hereBtn" aria-label="Tell me about exactly where I am">Here</button>
   <button id="micBtn" aria-label="Ask by voice">Talk</button>
   <button id="camBtn" aria-label="Ask about a photo">Photo</button>
   <button id="hushBtn" aria-label="Stop speaking">Hush</button>
@@ -287,6 +289,14 @@ $('setBtn').onclick=()=>$('settings').classList.contains('open')?$('settings').c
 $('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;S.voice=$('voice').value;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
 $('startBtn').onclick=()=>st.on?stop():start();
 $('hushBtn').onclick=hush;
+async function hereNow(){unlockAudio();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
+  if(st.busy){hush();await new Promise(r=>setTimeout(r,400))}
+  const go=async()=>{st.geoAt=null;await Promise.all([refreshArea(),refreshPlaces(true)]);st.lastAuto=Date.now();
+    const near=st.pois.filter(o=>o.d<60).slice(0,3).map(o=>o.name).join(', ');add('q','What is right here?','You');
+    claude(`Tell me about exactly where I am standing right now: this street or spot, the nearest building or place${near?' (closest: '+near+')':''}, and anything worth noticing within about 50 m. Use the directions given.`)};
+  if(st.pos&&st.on)return go();
+  navigator.geolocation.getCurrentPosition(g=>{onPos(g);go()},e=>add('err','GPS: '+e.message,'Location'),{enableHighAccuracy:true,maximumAge:5000,timeout:20000})}
+$('hereBtn').onclick=hereNow;
 $('testV').onclick=()=>{hush();const keep=S.voice,kr=S.rate;S.voice=$('voice').value;S.rate=+$('rate').value;say("Welcome to Chiang Mai's old city. The moat around you was dug more than seven hundred years ago.");S.voice=keep;S.rate=kr};
 if(!S.key)openSettings();
 }
