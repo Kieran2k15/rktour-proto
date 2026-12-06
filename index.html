@@ -71,6 +71,8 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
   <select id="detail"><option value="short">Short (2–3 sentences)</option><option value="rich" selected>Rich (4–6 sentences)</option></select>
   <label for="chat">How often it talks on its own</label>
   <select id="chat"><option value="quiet">Quiet: major sights only, at most every 5 min</option><option value="normal" selected>Normal: notable places, at most every 3 min</option><option value="chatty">Chatty: anything interesting, every 90 s</option></select>
+  <label for="voice">Voice</label>
+  <div class="row"><select id="voice"></select><button id="testV" type="button" style="flex:none">Test</button></div>
   <label for="rate">Voice speed</label>
   <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1">
   <div class="row" style="margin-top:12px"><input id="auto" type="checkbox" checked><label for="auto" style="margin:0">Narrate automatically as I move</label></div>
@@ -114,7 +116,7 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 {
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem('ats_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('ats_'+k,JSON.stringify(v))}catch(e){}}};
-const S={key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true),chat:store.get('chat','normal')};
+const S={key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true),chat:store.get('chat','normal'),voice:store.get('voice','')};
 const st={on:false,pos:null,heading:null,gpsHeading:null,speed:0,area:'',areaFull:'',pois:[],poiAt:null,poiTs:0,geoAt:null,spoken:new Set(),history:[],lastAuto:0,lastAutoPos:null,busy:false,watch:null,wake:null,ctrl:null};
 
 // ---------- geometry ----------
@@ -172,7 +174,13 @@ $('pocket').addEventListener('pointerup',()=>{const n=Date.now();if(n-lastTap<40
 
 // ---------- speech out ----------
 let queue=0;
-function say(t){if(!t.trim()||!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t.trim());u.rate=+S.rate;u.lang='en-US';queue++;u.onend=u.onerror=()=>{queue--};speechSynthesis.speak(u)}
+function rankVoice(v){let r=0;const n=v.name.toLowerCase();if(/natural|neural|online|enhanced|premium/.test(n))r+=4;if(!v.localService)r+=2;if(/google/.test(n))r+=1;if(/^en(-|_)?(us|gb|au)/i.test(v.lang))r+=1;return r}
+function enVoices(){return ('speechSynthesis' in window?speechSynthesis.getVoices():[]).filter(v=>/^en/i.test(v.lang)).sort((a,b)=>rankVoice(b)-rankVoice(a))}
+function pickVoice(){const vs=enVoices();return vs.find(v=>v.voiceURI===S.voice)||vs[0]||null}
+function fillVoices(){const sel=$('voice');const vs=enVoices();sel.innerHTML='';if(!vs.length){const o=document.createElement('option');o.textContent='Default voice';o.value='';sel.append(o);return}
+  const cur=pickVoice();vs.forEach(v=>{const o=document.createElement('option');o.value=v.voiceURI;o.textContent=v.name+' ('+v.lang+')'+(v.localService?'':' · online');if(cur&&v.voiceURI===cur.voiceURI)o.selected=true;sel.append(o)})}
+if('speechSynthesis' in window)speechSynthesis.addEventListener('voiceschanged',()=>{if($('settings').classList.contains('open'))fillVoices()});
+function say(t){if(!t.trim()||!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t.trim());u.rate=+S.rate;const pv=pickVoice();if(pv){u.voice=pv;u.lang=pv.lang}else u.lang='en-US';queue++;u.onend=u.onerror=()=>{queue--};speechSynthesis.speak(u)}
 const speaking=()=>queue>0||speechSynthesis.speaking;
 function hush(){try{speechSynthesis.cancel()}catch(e){}queue=0;if(st.ctrl)st.ctrl.abort()}
 
@@ -274,11 +282,12 @@ $('camIn').onchange=async()=>{const f=$('camIn').files[0];$('camIn').value='';if
   const data=c.toDataURL('image/jpeg',0.8).split(',')[1];const q=$('askTxt').value.trim()||'What is this I am looking at? Use my location to identify it if you can.';$('askTxt').value='';add('q','Photo: '+q,'You');claude(q,{image:data})};
 
 // ---------- settings ----------
-function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding;$('chat').value=S.chat}
+function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding;$('chat').value=S.chat;fillVoices()}
 $('setBtn').onclick=()=>$('settings').classList.contains('open')?$('settings').classList.remove('open'):openSettings();
-$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
+$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;S.voice=$('voice').value;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
 $('startBtn').onclick=()=>st.on?stop():start();
 $('hushBtn').onclick=hush;
+$('testV').onclick=()=>{hush();const keep=S.voice,kr=S.rate;S.voice=$('voice').value;S.rate=+$('rate').value;say("Welcome to Chiang Mai's old city. The moat around you was dug more than seven hundred years ago.");S.voice=keep;S.rate=kr};
 if(!S.key)openSettings();
 }
 </script>
