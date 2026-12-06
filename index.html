@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#14100c">
 <title>Ask the Street</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a calm guide in your pocket. IDEA: a temple-gate signboard, teak and saffron.
@@ -30,7 +31,19 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 .chip{font-size:13px;padding:3px 10px;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
 .chip.ok{color:var(--ok)}.chip.bad{color:var(--bad)}
 .fig{position:relative;height:260px;margin:14px 0;background:radial-gradient(circle at 50% 50%,#2a2118 0,#14100c 70%);border-radius:20px;border:1px solid var(--line);overflow:hidden}
-.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.fig svg#ring{position:absolute;inset:0;width:100%;height:100%;display:none}
+.fig.compass svg#ring{display:block}.fig.compass #map{visibility:hidden}
+#map{position:absolute;inset:0;background:#1a1510}
+.fig{height:min(52vh,420px)}
+.figbtns{position:absolute;right:10px;top:10px;z-index:500;display:flex;flex-direction:column;gap:8px}
+.figbtns button{min-height:40px;padding:0 12px;font-size:14px;background:rgba(31,25,19,.92)}
+.me{width:34px;height:34px;display:grid;place-items:center}.me svg{transition:transform .3s}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#1f1913;color:#f4ece0}
+.leaflet-popup-content{margin:12px 14px;font:14px/1.4 Inter,system-ui,sans-serif}
+.leaflet-popup-content b{display:block;font-size:15px}.leaflet-popup-content .k{color:#b3a594;font-size:13px}
+.leaflet-popup-content button{margin-top:8px;min-height:40px;width:100%;background:#f2a33a;color:#1d1206;border:0;font-weight:600}
+.leaflet-container a.leaflet-popup-close-button{color:#b3a594}
+.leaflet-control-attribution{font-size:10px;background:rgba(20,16,12,.75)!important;color:#b3a594}.leaflet-control-attribution a{color:#d9c9b2}
 </style>
 <div class="wrap">
 <header>
@@ -38,7 +51,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
   <button id="setBtn" aria-label="Settings">Settings</button>
 </header>
 <div class="chips"><span class="chip" id="cGps">GPS –</span><span class="chip" id="cHead">Heading –</span><span class="chip" id="cMode">Mode –</span><span class="chip" id="cPois">0 places</span></div>
-<div class="fig" id="fig"><svg id="ring"></svg></div>
+<div class="fig" id="fig"><div id="map"></div><svg id="ring"></svg><div class="figbtns"><button id="viewBtn">Compass</button><button id="centerBtn">Recenter</button></div></div>
 
 <style>
 #settings{display:none;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
@@ -89,6 +102,7 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 </div></div>
 <input id="camIn" type="file" accept="image/*" capture="environment" hidden>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -119,6 +133,26 @@ function drawRing(){const s=$('ring'),W=s.clientWidth,H=s.clientHeight,cx=W/2,cy
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 new ResizeObserver(drawRing).observe($('ring'));
 
+// ---------- map ----------
+let map=null,meMk=null,accC=null,follow=true;const poiMk=new Map();
+function initMap(){if(map||!window.L)return;map=L.map('map',{zoomControl:false,attributionControl:true}).setView([18.7877,98.9931],16);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:20,subdomains:'abcd',attribution:'&copy; OpenStreetMap contributors &copy; CARTO'}).addTo(map);
+  map.on('dragstart',()=>{follow=false;$('centerBtn').style.borderColor='#f2a33a'})}
+function meIcon(h){return L.divIcon({className:'',iconSize:[34,34],iconAnchor:[17,17],html:`<div class="me"><svg width="34" height="34" viewBox="-17 -17 34 34" style="transform:rotate(${h??0}deg)">${h==null?'':'<path d="M0 -16 L7 -4 L-7 -4Z" fill="#f2a33a" opacity=".9"/>'}<circle r="7" fill="#f2a33a" stroke="#14100c" stroke-width="3"/></svg></div>`})}
+function updateMap(){initMap();if(!map)return;const p=st.pos;
+  if(p){const ll=[p.lat,p.lon];if(!meMk){meMk=L.marker(ll,{icon:meIcon(facing()),zIndexOffset:1000,interactive:false}).addTo(map);accC=L.circle(ll,{radius:p.acc,color:'#f2a33a',weight:1,fillOpacity:.08,interactive:false}).addTo(map);map.setView(ll,17)}
+    else{meMk.setLatLng(ll);accC.setLatLng(ll).setRadius(p.acc);const sv=meMk.getElement()?.querySelector('svg');if(sv)sv.style.transform=`rotate(${facing()??0}deg)`;if(follow)map.panTo(ll,{animate:true})}}
+  const seen=new Set();st.pois.slice(0,40).forEach(o=>{seen.add(o.id);const col=st.spoken.has(o.id)?'#8a755c':'#7fc8a0';let m=poiMk.get(o.id);
+    if(!m){m=L.circleMarker([o.lat,o.lon],{radius:8,color:'#14100c',weight:2,fillColor:col,fillOpacity:1}).addTo(map);
+      m.bindPopup(()=>{const d=document.createElement('div');const b=document.createElement('b');b.textContent=o.name;const k=document.createElement('div');k.className='k';k.textContent=o.kind+(o.d!=null?' · '+Math.round(o.d)+' m '+relDir(o.b):'');
+        const btn=document.createElement('button');btn.textContent='Tell me about this';btn.onclick=()=>{map.closePopup();tellAbout(o)};d.append(b,k,btn);return d});poiMk.set(o.id,m)}
+    else m.setStyle({fillColor:col})});
+  for(const [id,m] of poiMk)if(!seen.has(id)){m.remove();poiMk.delete(id)}}
+function tellAbout(o){st.spoken.add(o.id);add('q','Tell me about '+o.name,'You');claude(`Tell me about ${o.name} [${o.kind}], about ${Math.round(o.d||0)} m away, ${o.b!=null?relDir(o.b):''}. What is it, its story, and what should I look for?`);updateMap()}
+$('viewBtn').onclick=()=>{const f=$('fig');f.classList.toggle('compass');$('viewBtn').textContent=f.classList.contains('compass')?'Map':'Compass';if(!f.classList.contains('compass'))map?.invalidateSize();drawRing()};
+$('centerBtn').onclick=()=>{follow=true;$('centerBtn').style.borderColor='';if(st.pos&&map)map.setView([st.pos.lat,st.pos.lon],Math.max(map.getZoom(),16))};
+setTimeout(initMap,0);
+
 // ---------- speech out ----------
 let queue=0;
 function say(t){if(!t.trim()||!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t.trim());u.rate=+S.rate;u.lang='en-US';queue++;u.onend=u.onerror=()=>{queue--};speechSynthesis.speak(u)}
@@ -133,7 +167,7 @@ async function refreshPlaces(force){const p=st.pos;if(!p)return;if(!force&&st.po
     st.pois=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;const name=t['name:en']||t.name;if(!name||lat==null)return null;
       const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,wiki:t.wikipedia||''}}).filter(Boolean);
     updatePois();}catch(e){add('err','Could not load nearby places: '+e.message,'OpenStreetMap')}}
-function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);chip('cPois',st.pois.length+' places');drawRing()}
+function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);chip('cPois',st.pois.length+' places');drawRing();updateMap()}
 async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<120))return;st.geoAt={...p};
   try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
     const area=a.neighbourhood||a.quarter||a.suburb||a.city_district||a.village||a.town||a.city||'';const prev=st.area;st.area=area;
@@ -181,7 +215,7 @@ function narrate(kind,extra){if(st.busy||speaking())return;st.lastAuto=Date.now(
 function lookAhead(){if(!S.auto||!st.on||st.busy||speaking()||Date.now()-st.lastAuto<45000)return;const h=facing();
   const reach=st.speed>7?350:st.speed>2.6?200:120;
   const t=st.pois.find(o=>!st.spoken.has(o.id)&&o.d<reach&&(h==null?o.d<60:Math.abs(((o.b-h)+540)%360-180)<55));
-  if(t){st.spoken.add(t.id);st.lastAuto=Date.now();claude(`${t.name} [${t.kind}] is about ${Math.round(t.d)} m away, ${relDir(t.b)}. Tell me about it now, before I reach it, and tell me what to look for.`,{auto:true});return}
+  if(t){st.spoken.add(t.id);updateMap();st.lastAuto=Date.now();claude(`${t.name} [${t.kind}] is about ${Math.round(t.d)} m away, ${relDir(t.b)}. Tell me about it now, before I reach it, and tell me what to look for.`,{auto:true});return}
   if(st.lastAutoPos&&dist(st.pos,st.lastAutoPos)>350&&Date.now()-st.lastAuto>240000)narrate('roam')}
 
 // ---------- sensors ----------
@@ -189,10 +223,10 @@ function onPos(g){const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:
   st.speed=c.speed!=null&&!isNaN(c.speed)?c.speed:(prev&&st.posTs?dist(prev,st.pos)/((g.timestamp-st.posTs)/1000||1):0);st.posTs=g.timestamp;
   if(c.heading!=null&&!isNaN(c.heading))st.gpsHeading=c.heading;
   chip('cGps','GPS ±'+Math.round(c.accuracy)+' m',c.accuracy<30?'ok':c.accuracy>80?'bad':'');chip('cMode',mode());
-  updatePois();refreshPlaces();refreshArea();
+  updatePois();updateMap();refreshPlaces();refreshArea();
   if(!prev&&st.on){setTimeout(()=>narrate('start'),2500)}else lookAhead()}
 function onOrient(e){let h=null;if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;else if(e.absolute&&e.alpha!=null)h=(360-e.alpha)%360;
-  if(h==null)return;st.heading=h;chip('cHead','Facing '+['N','NE','E','SE','S','SW','W','NW'][Math.round(h/45)%8],'ok');drawRing()}
+  if(h==null)return;st.heading=h;chip('cHead','Facing '+['N','NE','E','SE','S','SW','W','NW'][Math.round(h/45)%8],'ok');const now=Date.now();if(now-(st.drawAt||0)>150){st.drawAt=now;drawRing();const sv=meMk?.getElement()?.querySelector('svg');if(sv)sv.style.transform=`rotate(${facing()??0}deg)`}}
 async function start(){if(!S.key){openSettings();add('err','Add your Claude API key in Settings, then tap Start.','Setup');return}
   if(!('geolocation' in navigator)){add('err','This browser has no GPS access.','Setup');return}
   st.on=true;$('area').textContent='Finding you…';$('startBtn').textContent='Stop tour';$('startBtn').classList.add('on');say('Starting the tour.');
