@@ -189,10 +189,10 @@ function hush(){try{speechSynthesis.cancel()}catch(e){}queue=0;if(st.ctrl)st.ctr
 // ---------- data ----------
 async function refreshPlaces(force){const p=st.pos;if(!p)return;if(!force&&st.poiAt&&dist(p,st.poiAt)<150&&Date.now()-st.poiTs<180000)return;
   st.poiAt={...p};st.poiTs=Date.now();const r=st.speed>7?900:350;
-  const q=`[out:json][timeout:15];(nwr(around:${r},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|artwork|gallery"];nwr(around:${r},${p.lat},${p.lon})[historic][name];nwr(around:${r},${p.lat},${p.lon})[amenity~"place_of_worship|marketplace"][name];nwr(around:${r},${p.lat},${p.lon})[leisure=park][name];nwr(around:${r},${p.lat},${p.lon})[man_made~"tower|bridge"][name];);out center tags 60;`;
+  const q=`[out:json][timeout:15];(nwr(around:${r},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|artwork|gallery"];nwr(around:${r},${p.lat},${p.lon})[historic][name];nwr(around:${r},${p.lat},${p.lon})[amenity~"place_of_worship|marketplace"][name];nwr(around:${r},${p.lat},${p.lon})[leisure=park][name];nwr(around:${r},${p.lat},${p.lon})[man_made~"tower|bridge"][name];);out tags bb 60;`;
   try{const res=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});const j=await res.json();
-    st.pois=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;const name=t['name:en']||t.name;if(!name||lat==null)return null;
-      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,wiki:t.wikipedia||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}).filter(Boolean);
+    st.pois=j.elements.map(e=>{const t=e.tags||{},bb=e.bounds||null,lat=e.lat??(bb?(bb.minlat+bb.maxlat)/2:null),lon=e.lon??(bb?(bb.minlon+bb.maxlon)/2:null);const name=t['name:en']||t.name;if(!name||lat==null)return null;
+      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,bb,wiki:t.wikipedia||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}).filter(Boolean);
     updatePois();}catch(e){add('err','Could not load nearby places: '+e.message,'OpenStreetMap')}}
 function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);chip('cPois',st.pois.length+' places');drawRing();updateMap()}
 async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<120))return;st.geoAt={...p};
@@ -240,11 +240,17 @@ function narrate(kind,extra){if(st.busy||speaking())return;st.lastAuto=Date.now(
     roam:'I have kept moving. Tell me something interesting about what is around me now.'};
   claude(prompts[kind]||extra,{auto:true})}
 const GAP={quiet:300000,normal:180000,chatty:90000},MINSCORE={quiet:3,normal:2,chatty:1};
-function lookAhead(){if(!S.auto||!st.on||st.busy||speaking())return;const gap=GAP[S.chat]||180000;if(Date.now()-st.lastAuto<gap)return;const h=facing(),v=st.vs||0;
-  const reach=v>7?300:v>2.6?150:70;
-  const t=st.pois.find(o=>!st.spoken.has(o.id)&&(o.score||0)>=(MINSCORE[S.chat]||2)&&o.d<reach&&o.d>8&&(h==null?o.d<40:Math.abs(((o.b-h)+540)%360-180)<45));
-  if(t){st.spoken.add(t.id);updateMap();st.lastAuto=Date.now();claude(`${t.name} [${t.kind}] is about ${Math.round(t.d)} m away, ${relDir(t.b)}. Tell me about it now, before I reach it, and tell me what to look for.`,{auto:true});return}
-  if(S.chat!=='quiet'&&st.lastAutoPos&&dist(st.pos,st.lastAutoPos)>500&&Date.now()-st.lastAuto>gap*2)narrate('roam')}
+function arrived(o,p){const m=Math.max(15,Math.min(p.acc,30));
+  if(o.bb){const dLat=m/111320,dLon=m/(111320*Math.cos(rad(p.lat)));if(p.lat>=o.bb.minlat-dLat&&p.lat<=o.bb.maxlat+dLat&&p.lon>=o.bb.minlon-dLon&&p.lon<=o.bb.maxlon+dLon)return true}
+  return o.d<=Math.max(20,Math.min(p.acc,30))}
+const bbArea=o=>o.bb?(o.bb.maxlat-o.bb.minlat)*(o.bb.maxlon-o.bb.minlon):0;
+function lookAhead(){if(!S.auto||!st.on||st.busy||speaking()||!st.pos||st.pos.acc>45)return;const gap=GAP[S.chat]||180000,since=Date.now()-st.lastAuto;
+  if(since>Math.min(60000,gap)){
+    const here=st.pois.filter(o=>!st.spoken.has(o.id)&&(o.score||0)>=(MINSCORE[S.chat]||2)&&arrived(o,st.pos)).sort((x,y)=>bbArea(x)-bbArea(y)||x.d-y.d);
+    const t=here[0];
+    if(t){st.spoken.add(t.id);updateMap();st.lastAuto=Date.now();
+      claude(`I have just arrived at ${t.name} [${t.kind}]. I am at it right now (its centre is ${Math.round(t.d)} m away, ${relDir(t.b)}). Tell me about it and what to look at while I am here. No general neighbourhood overview.`,{auto:true});return}}
+  if(S.chat!=='quiet'&&st.lastAutoPos&&dist(st.pos,st.lastAutoPos)>500&&since>gap*2)narrate('roam')}
 // ---------- sensors ----------
 function onPos(g){const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy};
   let raw=null;if(c.speed!=null&&!isNaN(c.speed))raw=c.speed;else if(prev&&st.posTs&&c.accuracy<25){const dt=(g.timestamp-st.posTs)/1000,dd=dist(prev,st.pos);if(dt>=3)raw=dd<Math.max(15,2*c.accuracy)?Math.min(dd/dt,1.4):dd/dt}
