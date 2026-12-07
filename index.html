@@ -363,16 +363,16 @@ async function hereNow(){unlockAudio();if(!S.key){openSettings();add('err','Add 
     let spot='',close=[];
     try{const r=await fetchT(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
       spot=[j.name&&j.name!==a.road?j.name:'',[a.house_number,a.road].filter(Boolean).join(' '),a.neighbourhood||a.quarter||a.suburb].filter(Boolean).join(', ')}catch(e){}
-    try{const q=`[out:json][timeout:10];nwr(around:45,${p.lat},${p.lon})[name];out center tags 40;`;const j=await overpass(q,10000);
+    try{const q=`[out:json][timeout:10];nwr(around:100,${p.lat},${p.lon})[name];out center tags 60;`;const j=await overpass(q,10000);
       close=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat==null)return null;if(t.highway&&!t.historic)return null;
         const o={name:t['name:en']||t.name,kind:(t.amenity||t.shop||t.tourism||t.historic||t.building||t.leisure||t.office||'place').replace(/_/g,' '),lat,lon};o.d=dist(p,o);o.b=bearing(p,o);return o}).filter(Boolean).sort((x,y)=>x.d-y.d).slice(0,10)}catch(e){}
-    const list=close.map(o=>`- ${o.name} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}`).join('\n')||'- nothing named within 45 m in OpenStreetMap';
+    const list=close.map(o=>`- ${o.name} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}`).join('\n')||'- nothing named nearby in OpenStreetMap (the map data here is sparse, so rely on your own knowledge of this street and area)';
     claude(`SPOT MODE. Ignore the wider neighbourhood. Talk only about the exact spot where I am standing.
 Exact spot from the address lookup: ${spot||'unknown'} (GPS accuracy ±${Math.round(p.acc)} m).
-Named things within 45 m, nearest first:
+Named things within 100 m, nearest first:
 ${list}
 
-Tell me what this exact spot is: the street or building I am at, then the single nearest notable thing with its distance and direction, and one concrete detail I can see from here. Do not give a neighbourhood or city overview or general history. If nothing here is notable, say that plainly in one sentence and name the nearest interesting thing from the list with its distance and direction. Keep it short.`,{len:'3 to 4 sentences'})};
+Tell me what this exact spot is: the street or building I am at, then the single nearest notable thing with its distance and direction, and one concrete detail I can see from here. Do not give a neighbourhood or city overview or general history. Never say there is nothing notable. If the list is thin, use what you know about this street, this part of the city, and what is typically visible on a street like this (architecture, shrines, trades, daily life at this time of day) and say clearly which parts are general rather than specific to this building. Keep it short.`,{len:'3 to 4 sentences'})};
   if(st.pos&&st.on&&st.pos.acc<40)return go();
   navigator.geolocation.getCurrentPosition(g=>{onPos(g);go()},e=>add('err','GPS: '+e.message,'Location'),{enableHighAccuracy:true,maximumAge:0,timeout:20000})}
 $('hereBtn').onclick=hereNow;
