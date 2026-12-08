@@ -354,7 +354,7 @@ function routeArrival(){const r=st.route;if(!r||r.next>=r.stops.length||!st.pos|
   claude(`I have arrived at stop ${r.next} of ${r.stops.length} on my walk: ${n.name} [${n.kind}]. I am here now. Tell me about it and what to look at, and suggest spending about ${n.minutes} minutes. ${nx?`Then, in one final sentence, tell me the next stop is ${nx.name}, about ${Math.round(nx.d)} m ${relDir(nx.b)} in a straight line, and to follow the orange line on the map.`:'This is the last stop, so end by saying the walk is complete.'}`,{auto:true});return true}
 
 // ---------- sensors ----------
-function onPos(g){const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy};
+function onPos(g){if(st.watch==null)setTimeout(startWatch,0);const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy};
   let raw=null;if(c.speed!=null&&!isNaN(c.speed))raw=c.speed;else if(prev&&st.posTs&&c.accuracy<25){const dt=(g.timestamp-st.posTs)/1000,dd=dist(prev,st.pos);if(dt>=3)raw=dd<Math.max(15,2*c.accuracy)?Math.min(dd/dt,1.4):dd/dt}
   if(raw!=null){raw=Math.min(raw,40);st.vs=st.vs==null?raw:st.vs*0.75+raw*0.25}st.speed=st.vs||0;st.posTs=g.timestamp;
   if(c.heading!=null&&!isNaN(c.heading))st.gpsHeading=c.heading;
@@ -363,15 +363,20 @@ function onPos(g){const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:
   if(!prev&&st.on){setTimeout(()=>narrate('start'),2500)}else lookAhead()}
 function onOrient(e){let h=null;if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;else if(e.absolute&&e.alpha!=null)h=(360-e.alpha)%360;
   if(h==null)return;st.heading=h;chip('cHead','Facing '+['N','NE','E','SE','S','SW','W','NW'][Math.round(h/45)%8],'ok');const now=Date.now();if(now-(st.drawAt||0)>150){st.drawAt=now;drawRing();const sv=meMk?.getElement()?.querySelector('svg');if(sv)sv.style.transform=`rotate(${facing()??0}deg)`}}
+function startWatch(){if(st.watch!=null||!('geolocation' in navigator))return;
+  addEventListener('deviceorientationabsolute',onOrient);addEventListener('deviceorientation',onOrient);
+  if(!st.on&&!st.pos)$('area').textContent='Finding you…';
+  st.watch=navigator.geolocation.watchPosition(onPos,e=>add('err','GPS: '+e.message,'Location'),{enableHighAccuracy:true,maximumAge:3000,timeout:20000})}
 async function start(){if(!S.key){openSettings();add('err','Add your Claude API key in Settings, then tap Start.','Setup');return}
   if(!('geolocation' in navigator)){add('err','This browser has no GPS access.','Setup');return}
-  unlockAudio();st.on=true;$('area').textContent='Finding you…';$('startBtn').textContent='Stop tour';$('startBtn').classList.add('on');say('Starting the tour.');
+  unlockAudio();st.on=true;$('startBtn').textContent='Stop tour';$('startBtn').classList.add('on');say('Starting the tour.');
   try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
-  addEventListener('deviceorientationabsolute',onOrient);addEventListener('deviceorientation',onOrient);
-  st.watch=navigator.geolocation.watchPosition(onPos,e=>add('err','GPS: '+e.message,'Location'),{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
+  const had=!!st.pos;startWatch();if(had)setTimeout(()=>narrate('start'),1500);
   try{st.wake=await navigator.wakeLock?.request('screen')}catch(e){}}
-function stop(){st.on=false;hush();if(st.watch!=null)navigator.geolocation.clearWatch(st.watch);st.watch=null;st.pos=null;
+function stop(){st.on=false;hush();
   $('startBtn').textContent='Start tour';$('startBtn').classList.remove('on');try{st.wake?.release()}catch(e){}}
+// show position and places straight away when location is already allowed
+(async()=>{try{const perm=await navigator.permissions?.query({name:'geolocation'});if(perm?.state==='granted')startWatch();else if(perm?.state==='prompt'){add('','Tap Start tour, Here or Route to allow location. The map and places then load straight away; narration only runs while the tour is on.','Tip')}}catch(e){}})();
 document.addEventListener('visibilitychange',async()=>{if(st.on&&document.visibilityState==='visible'){try{st.wake=await navigator.wakeLock?.request('screen')}catch(e){}}});
 
 // ---------- voice in ----------
