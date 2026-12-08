@@ -51,7 +51,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 <div class="wrap">
 <header>
   <div><h1>Ask the Street</h1><div id="area">Not started</div></div>
-  <button id="setBtn" aria-label="Settings">Settings</button>
+  <div style="display:flex;gap:6px;flex:none"><button id="intBtn" aria-label="Interests">Interests</button><button id="setBtn" aria-label="Settings">Settings</button></div>
 </header>
 <div class="chips"><span class="chip" id="cGps">GPS –</span><span class="chip" id="cHead">Heading –</span><span class="chip" id="cMode">Mode –</span><span class="chip" id="cPois">0 places</span><span class="chip" id="cNext" hidden></span></div>
 <div class="fig" id="fig"><div id="map"></div><svg id="ring"></svg><div class="figbtns"><button id="viewBtn">Compass</button><button id="centerBtn">Recenter</button><button id="routeBtn">Route</button><button id="pocketBtn">Pocket</button></div></div>
@@ -64,13 +64,26 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 .row{display:flex;gap:10px;align-items:center}.row input[type=checkbox]{width:22px;min-height:22px}
 .note{font-size:13px;color:var(--mute)}
 </style>
+<style>
+#intPanel{display:none;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0}
+#intPanel.open{display:block}#intPanel h2{font:600 20px/1.2 Fraunces,Georgia,serif;margin:0 0 4px}
+.ints{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.ints button{min-height:40px;border-radius:99px;font-size:15px;padding:0 14px}
+.ints button[aria-pressed=true]{background:var(--acc);color:#1d1206;border-color:var(--acc);font-weight:600}
+</style>
+<section id="intPanel" aria-label="Interests">
+  <h2>What do you enjoy?</h2>
+  <p class="note">Pick a few. The guide leans toward these but still tells you about anything remarkable.</p>
+  <div class="ints" id="ints"></div>
+  <label for="intCustom">Anything else?</label>
+  <input id="intCustom" placeholder="e.g. scuba diving, coffee, old cars, street art">
+  <div class="row" style="margin-top:12px"><button id="intSave" style="flex:1">Save interests</button><button id="intClear" type="button" style="flex:none">Clear</button></div>
+</section>
 <section id="settings">
   <label for="key">Claude API key (stored only on this phone)</label>
   <input id="key" type="password" autocomplete="off" placeholder="sk-ant-...">
   <label for="gkey">Google Places API key (optional, richer place data)</label>
   <input id="gkey" type="password" autocomplete="off" placeholder="AIza...">
-  <label for="interests">Your interests (a light tilt, not a filter)</label>
-  <input id="interests" placeholder="e.g. history, food, architecture">
   <label for="model">Model</label>
   <select id="model"><option value="claude-sonnet-5-5">Sonnet 5.5 (balanced)</option><option value="claude-haiku-5-5">Haiku 5.5 (fastest, cheapest)</option><option value="claude-opus-5-5">Opus 5.5 (richest)</option></select>
   <label for="detail">Story length</label>
@@ -124,7 +137,7 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 {
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem('ats_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('ats_'+k,JSON.stringify(v))}catch(e){}}};
-const S={interests:store.get('interests','history, local industries and trades, engineering and how things are made, food, everyday local life'),key:store.get('key',''),gkey:store.get('gkey',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true),chat:store.get('chat','normal'),voice:store.get('voice','')};
+const S={ints:store.get('ints',['History','Local industries and trades','Engineering and how things work','Food and markets','Everyday local life']),intCustom:store.get('intCustom',''),key:store.get('key',''),gkey:store.get('gkey',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true),chat:store.get('chat','normal'),voice:store.get('voice','')};
 const st={on:false,pos:null,heading:null,gpsHeading:null,speed:0,area:'',areaFull:'',pois:[],poiAt:null,poiTs:0,geoAt:null,spoken:new Set(),history:[],lastAuto:0,lastAutoPos:null,busy:false,watch:null,wake:null,ctrl:null};
 
 // ---------- geometry ----------
@@ -281,7 +294,7 @@ async function claude(userText,{image,auto,len:LEN,ref}={}){if(auto&&!st.busy&&S
   if(st.busy)return;st.busy=true;hush();const ctrl=new AbortController();st.ctrl=ctrl;
   const len=LEN||(auto?(S.detail==='short'?'2 to 3 sentences':'4 to 6 sentences'):(S.detail==='short'?'2 to 4 sentences':'up to 8 sentences'));
   const content=[];if(image)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:image}});
-  content.push({type:'text',text:`CONTEXT\n${context()}${S.interests?`\nTraveller's interests: ${S.interests}. Lean slightly toward these when choosing what to say, but always cover what is most remarkable here even if it is outside them.`:''}${ref?`\n\nREFERENCE FACTS (from Wikipedia; prefer these over memory for names, dates and figures, and don't contradict them):\n${ref}`:''}\n\nREQUEST\n${userText}\n\nAnswer in ${len}.`});
+  content.push({type:'text',text:`CONTEXT\n${context()}${interestsText()?`\nTraveller's interests: ${interestsText()}. Lean slightly toward these when choosing what to say, but always cover what is most remarkable here even if it is outside them.`:''}${ref?`\n\nREFERENCE FACTS (from Wikipedia; prefer these over memory for names, dates and figures, and don't contradict them):\n${ref}`:''}\n\nREQUEST\n${userText}\n\nAnswer in ${len}.`});
   const msgs=[...st.history.slice(-6),{role:'user',content}];
   const out=add(auto?'':'q','…',auto?'Guide':'Answer');let full='',buf='',stop='';
   try{const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ctrl.signal,headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
@@ -417,11 +430,18 @@ $('camIn').onchange=async()=>{const f=$('camIn').files[0];$('camIn').value='';if
   const data=c.toDataURL('image/jpeg',0.8).split(',')[1];const q=$('askTxt').value.trim()||'What is this I am looking at? Use my location to identify it if you can.';$('askTxt').value='';add('q','Photo: '+q,'You');claude(q,{image:data})};
 
 // ---------- settings ----------
-function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('interests').value=S.interests;$('gkey').value=S.gkey;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding;$('chat').value=S.chat;fillVoices()}
+function openSettings(){$('intPanel').classList.remove('open');$('settings').classList.add('open');$('key').value=S.key;$('gkey').value=S.gkey;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding;$('chat').value=S.chat;fillVoices()}
 $('setBtn').onclick=()=>$('settings').classList.contains('open')?$('settings').classList.remove('open'):openSettings();
-$('saveSet').onclick=()=>{S.interests=$('interests').value.trim();S.key=$('key').value.trim();S.gkey=$('gkey').value.trim();st.gAt=null;S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;S.voice=$('voice').value;const gChanged=S.gkey!==store.get('gkey','');for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open');if(gChanged){gWarned=false;setBase();if(st.pos)refreshPlaces(true)}};
+$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.gkey=$('gkey').value.trim();st.gAt=null;S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;S.voice=$('voice').value;const gChanged=S.gkey!==store.get('gkey','');for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open');if(gChanged){gWarned=false;setBase();if(st.pos)refreshPlaces(true)}};
 $('startBtn').onclick=()=>st.on?stop():start();
 $('hushBtn').onclick=hush;
+const INTS=['History','Temples and religion','Food and markets','Everyday local life','Customs and etiquette','Architecture','Art and crafts','Local industries and trades','Engineering and how things work','Nature and parks','Wildlife','Royalty and politics','War and military history','Festivals and events','Nightlife','Shopping','Photo spots','Hidden gems','Kids and family','Legends and ghost stories'];
+function interestsText(){return [...S.ints,S.intCustom].filter(Boolean).join(', ').toLowerCase()}
+function drawInts(sel){const box=$('ints');box.innerHTML='';INTS.forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.setAttribute('aria-pressed',sel.has(n));b.onclick=()=>{sel.has(n)?sel.delete(n):sel.add(n);b.setAttribute('aria-pressed',sel.has(n))};box.append(b)})}
+let intSel=new Set(S.ints);
+$('intBtn').onclick=()=>{const pnl=$('intPanel');if(pnl.classList.toggle('open')){$('settings').classList.remove('open');intSel=new Set(S.ints);drawInts(intSel);$('intCustom').value=S.intCustom}};
+$('intClear').onclick=()=>{intSel.clear();drawInts(intSel);$('intCustom').value=''};
+$('intSave').onclick=()=>{S.ints=[...intSel];S.intCustom=$('intCustom').value.trim();store.set('ints',S.ints);store.set('intCustom',S.intCustom);$('intPanel').classList.remove('open');add('',interestsText()?'Interests saved: '+interestsText()+'.':'Interests cleared. The guide will pick whatever is most remarkable.','Interests')};
 async function hereNow(){unlockAudio();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
   if(st.busy){hush();await new Promise(r=>setTimeout(r,400))}
   const go=async()=>{const p=st.pos;st.lastAuto=Date.now();add('q','What is right here?','You');
