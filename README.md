@@ -1,4 +1,4 @@
-# Ask the Street (prototype)
+# Roam (prototype)
 
 A GPS-aware AI tour guide that runs in Chrome on your phone. It follows your location and compass, finds nearby landmarks from OpenStreetMap, and narrates them with Claude before you reach them. You can also ask questions by voice or send a photo.
 
