@@ -36,7 +36,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 .fig svg#ring{position:absolute;inset:0;width:100%;height:100%;display:none}
 .fig.compass svg#ring{display:block}.fig.compass #map{visibility:hidden}
 #map{position:absolute;inset:0;background:#1a1510}
-#map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
+#map.osm .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
 .fig{height:min(52vh,420px)}
 .figbtns{position:absolute;right:10px;top:10px;z-index:500;display:flex;flex-direction:column;gap:8px}
 .figbtns button{min-height:40px;padding:0 12px;font-size:14px;background:rgba(31,25,19,.92)}
@@ -149,10 +149,28 @@ const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 new ResizeObserver(drawRing).observe($('ring'));
 
 // ---------- map ----------
+let baseLayer=null,gCopyT=0;
+const GSTYLE=[{elementType:'geometry',stylers:[{color:'#1f1913'}]},{elementType:'labels.text.stroke',stylers:[{color:'#14100c'}]},{elementType:'labels.text.fill',stylers:[{color:'#c9b9a3'}]},
+  {featureType:'road',elementType:'geometry',stylers:[{color:'#3a2f24'}]},{featureType:'road.arterial',elementType:'geometry',stylers:[{color:'#4a3c2d'}]},{featureType:'road.highway',elementType:'geometry',stylers:[{color:'#6b5034'}]},
+  {featureType:'water',elementType:'geometry',stylers:[{color:'#15232b'}]},{featureType:'poi.park',elementType:'geometry',stylers:[{color:'#1d2a1c'}]},{featureType:'poi',elementType:'labels.text.fill',stylers:[{color:'#e0a55a'}]},{featureType:'transit',stylers:[{visibility:'simplified'}]}];
+async function gSession(){try{const c=JSON.parse(localStorage.getItem('ats_gsess')||'null');if(c&&c.key===S.gkey&&c.exp*1000>Date.now()+3600e3)return c.session}catch(e){}
+  const r=await fetchT('https://tile.googleapis.com/v1/createSession?key='+encodeURIComponent(S.gkey),{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({mapType:'roadmap',language:'en-US',region:'TH',scale:'scaleFactor2x',highDpi:true,styles:GSTYLE})},12000);
+  const j=await r.json();if(!r.ok||!j.session)throw new Error(j.error?.message||('HTTP '+r.status));
+  try{localStorage.setItem('ats_gsess',JSON.stringify({key:S.gkey,session:j.session,exp:+j.expiry}))}catch(e){}return j.session}
+function osmBase(){return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'})}
+async function setBase(){if(!map)return;let layer=null,isG=false;
+  if(S.gkey){try{const sess=await gSession();layer=L.tileLayer(`https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${sess}&key=${encodeURIComponent(S.gkey)}`,{maxZoom:20,attribution:'Google'});isG=true}
+    catch(e){add('err','Google map tiles failed ('+(e.message||e)+'). Showing OpenStreetMap instead. Enable "Map Tiles API" for your key.','Google')}}
+  if(!layer)layer=osmBase();if(baseLayer)baseLayer.remove();baseLayer=layer.addTo(map);$('map').classList.toggle('osm',!isG);st.gTiles=isG;if(isG)gCopyright()}
+async function gCopyright(){if(!st.gTiles||!map)return;clearTimeout(gCopyT);gCopyT=setTimeout(async()=>{try{const b=map.getBounds(),sess=await gSession();
+  const r=await fetchT(`https://tile.googleapis.com/tile/v1/viewport?session=${sess}&key=${encodeURIComponent(S.gkey)}&zoom=${map.getZoom()}&north=${b.getNorth()}&south=${b.getSouth()}&east=${b.getEast()}&west=${b.getWest()}`,{},8000);
+  const j=await r.json();if(j.copyright){const a=map.attributionControl;a.setPrefix(false);if(st.gAttr)a.removeAttribution(st.gAttr);st.gAttr=esc(j.copyright);a.addAttribution(st.gAttr)}}catch(e){}},800)}
+
 let map=null,meMk=null,accC=null,follow=true;const poiMk=new Map();
 function initMap(){if(map||!window.L)return;map=L.map('map',{zoomControl:false,attributionControl:true}).setView([18.7877,98.9931],16);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
-  map.on('dragstart',()=>{follow=false;$('centerBtn').style.borderColor='#f2a33a'})}
+  setBase();
+  map.on('moveend',gCopyright);map.on('dragstart',()=>{follow=false;$('centerBtn').style.borderColor='#f2a33a'})}
 function meIcon(h){return L.divIcon({className:'',iconSize:[34,34],iconAnchor:[17,17],html:`<div class="me"><svg width="34" height="34" viewBox="-17 -17 34 34" style="transform:rotate(${h??0}deg)">${h==null?'':'<path d="M0 -16 L7 -4 L-7 -4Z" fill="#f2a33a" opacity=".9"/>'}<circle r="7" fill="#f2a33a" stroke="#14100c" stroke-width="3"/></svg></div>`})}
 function updateMap(){initMap();if(!map)return;const p=st.pos;
   if(p){const ll=[p.lat,p.lon];if(!meMk){meMk=L.marker(ll,{icon:meIcon(facing()),zIndexOffset:1000,interactive:false}).addTo(map);accC=L.circle(ll,{radius:p.acc,color:'#f2a33a',weight:1,fillOpacity:.08,interactive:false}).addTo(map);map.setView(ll,17)}
@@ -376,7 +394,7 @@ $('camIn').onchange=async()=>{const f=$('camIn').files[0];$('camIn').value='';if
 // ---------- settings ----------
 function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('gkey').value=S.gkey;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding;$('chat').value=S.chat;fillVoices()}
 $('setBtn').onclick=()=>$('settings').classList.contains('open')?$('settings').classList.remove('open'):openSettings();
-$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.gkey=$('gkey').value.trim();st.gAt=null;S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;S.voice=$('voice').value;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
+$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.gkey=$('gkey').value.trim();st.gAt=null;S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;S.voice=$('voice').value;const gChanged=S.gkey!==store.get('gkey','');for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open');if(gChanged){gWarned=false;setBase();if(st.pos)refreshPlaces(true)}};
 $('startBtn').onclick=()=>st.on?stop():start();
 $('hushBtn').onclick=hush;
 async function hereNow(){unlockAudio();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
