@@ -107,6 +107,8 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 .item .meta{font-size:13px;color:var(--mute);margin-bottom:4px}
 .item.q{border-color:#5a4630}.item.err{border-color:var(--bad);color:var(--bad)}
 .empty{color:var(--mute);text-align:center;padding:20px}
+.term{all:unset;color:var(--acc);text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}.term:focus-visible{outline:2px solid var(--acc)}
+.def{margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--bg);border:1px solid var(--line);font-size:15px}.def a{color:var(--acc);font-size:14px}
 .item .more{display:block;margin-top:10px;min-height:40px;font-size:14px;border-color:var(--acc);color:var(--acc)}
 .item .more:disabled{opacity:.6}
 </style>
@@ -292,6 +294,20 @@ async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<1
     st.areaFull=[a.road,a.neighbourhood||a.quarter,a.suburb,a.city||a.town,a.country].filter(Boolean).join(', ');$('area').textContent=st.areaFull||'Somewhere';
     if(st.on&&S.auto&&prev&&area&&prev!==area&&Date.now()-st.lastAuto>(GAP[S.chat]||180000))narrate('area',`I've just entered ${area}.`)}catch(e){}}
 
+// ---------- tappable terms ----------
+const plain=t=>t.replace(/\[\[([^\]]*)\]\]?/g,'$1').replace(/\[\[/g,'');
+const defCache=new Map();
+function renderTerms(el,text){el.textContent='';const parts=text.split(/\[\[([^\]]+)\]\]/);parts.forEach((x,i)=>{if(i%2===0){if(x)el.append(x)}else{const b=document.createElement('button');b.type='button';b.className='term';b.textContent=x;b.onclick=()=>showTerm(el,x,plain(text));el.append(b)}})}
+async function showTerm(el,term,story){const id='def-'+term.toLowerCase().replace(/[^a-z0-9]+/g,'-');let box=el.parentNode.querySelector('.def[data-t="'+CSS.escape(id)+'"]');if(box){box.remove();return}
+  box=document.createElement('div');box.className='def';box.dataset.t=id;const b=document.createElement('b');b.textContent=term;const tx=document.createElement('span');tx.textContent=' — looking it up…';
+  const city=(st.areaFull||'').split(', ').slice(-2,-1)[0]||'Thailand';const a=document.createElement('a');a.href='https://www.google.com/search?q='+encodeURIComponent(term+' '+city);a.target='_blank';a.rel='noopener';a.textContent='Search Google';
+  box.append(b,tx,document.createElement('br'),a);el.after(box);
+  if(defCache.has(term)){tx.textContent=' — '+defCache.get(term);return}
+  try{const r=await fetchT('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:200,messages:[{role:'user',content:`In one or two plain sentences, explain what "${term}" means for a foreign visitor, as used here: ${story.slice(0,1200)}\nReply with the explanation only.`}]})},20000);
+    const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);const d=(j.content||[]).map(c=>c.text||'').join('').trim();defCache.set(term,d);tx.textContent=' — '+d}
+  catch(e){tx.textContent=' — couldn\'t look it up ('+(e.message||e)+'). Try Google.'}}
+
 // ---------- trip memory (per day, saved on this phone) ----------
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const trip={day:today(),log:store.get('log_'+today(),[]),spoken:store.get('spoken_'+today(),[])};
@@ -310,7 +326,7 @@ What travellers care about: history and the stories behind places; religion and 
 Ordinary businesses (hardware, building supplies, phone shops, offices, garages, pharmacies, convenience stores) are never attractions. Never describe one on its own. Instead, use them as clues: what a street full of them says about the neighbourhood, the local economy, a trade's history, or daily life. One general insight beats a list of shop names.
 Before you say anything, ask: would a curious visitor find this genuinely interesting? If not, pick something else nearby, or a bigger story about this place, its people, history or way of life. Never fill time with mundane details.
 Be specific and vivid, and connect what is in front of the traveller to a bigger story. Prefer one great story over several thin facts.
-Local terms: the first time you use a word, dish, custom or phrase a foreign visitor might not know (for example khantoke dinner, chedi, songthaew, wai, Lanna), explain it in a few words in the same sentence, like a friend would, without breaking the flow. Don't re-explain terms already explained today; include each one you define in TOPICS as 'defined <term>'.
+Local terms: the first time you use a word, dish, custom or phrase a foreign visitor might not know (for example khantoke dinner, chedi, songthaew, wai, Lanna), explain it in a few words in the same sentence, like a friend would, without breaking the flow. Don't re-explain terms already explained today; include each one you define in TOPICS as 'defined <term>'. Wrap every unfamiliar local term in double square brackets, like [[khantoke]] dinner or a [[chedi]], including ones explained earlier today; the brackets become tappable links on screen and are never read aloud.
 Directions: only use the relative directions given in the context (they come from the phone's compass). Never invent left or right.
 Be honest: if you are not sure what something is, say so briefly. Do not invent opening hours, prices or dates. Do not repeat stories marked already covered, listed as already told today, or told in earlier turns.
 After your spoken answer, add one final line starting with TOPICS: followed by 2 to 5 short comma-separated notes of the specific facts and themes you covered (for example: kat means market, Mae Wang valley trade). That line is never read aloud.`;
@@ -328,18 +344,18 @@ async function claude(userText,{image,auto,len:LEN,ref,place}={}){if(auto&&!st.b
     for(;;){const {done,value}=await rd.read();if(done)break;pend+=dec.decode(value,{stream:true});let i;
       while((i=pend.indexOf('\n'))>=0){const line=pend.slice(0,i).trim();pend=pend.slice(i+1);if(!line.startsWith('data:'))continue;
         let ev;try{ev=JSON.parse(line.slice(5))}catch(e){continue}
-        if(ev.type==='content_block_delta'&&ev.delta?.type==='text_delta'){full+=ev.delta.text;const v=vis(full);out.textContent=v;
-          let m;while((m=v.slice(said).match(/^([\s\S]*?[.!?])(\s+)/))){say(m[1]);said+=m[0].length}}
+        if(ev.type==='content_block_delta'&&ev.delta?.type==='text_delta'){full+=ev.delta.text;const v=vis(full);out.textContent=plain(v);
+          let m;while((m=v.slice(said).match(/^([\s\S]*?[.!?])(\s+)/))){say(plain(m[1]));said+=m[0].length}}
         if(ev.type==='message_delta'&&ev.delta?.stop_reason)stop=ev.delta.stop_reason;
         if(ev.type==='error')throw new Error(ev.error?.message||'stream error')}}
-    const shown=vis(full);if(shown.slice(said).trim())say(shown.slice(said));
+    const shown=vis(full);if(shown.slice(said).trim())say(plain(shown.slice(said)));renderTerms(out,shown);
     const tm=full.match(/TOPICS\s*:\s*(.+)/i);const topics=(tm?tm[1]:shown.split(/(?<=[.!?])\s/)[0]).trim().slice(0,200);
     if(shown){logTold(place||st.focus?.name||st.area||'here',topics);moreBtn(out.parentNode,{place:place||st.focus?.name||'',ref,story:shown});ok=true}
-    if(stop==='max_tokens'){out.textContent=shown+' … (cut off: answer hit the length limit)'}
-    else if(!stop){out.textContent=shown+' … (connection dropped before the end)'}
-    st.history.push({role:'user',content:userText+' [at '+(st.area||'current spot')+']'},{role:'assistant',content:shown||'(no answer)'});
+    if(stop==='max_tokens'){out.append(' … (cut off: answer hit the length limit)')}
+    else if(!stop){out.append(' … (connection dropped before the end)')}
+    st.history.push({role:'user',content:userText+' [at '+(st.area||'current spot')+']'},{role:'assistant',content:plain(shown)||'(no answer)'});
     if(st.history.length>12)st.history=st.history.slice(-12);
-  }catch(e){if(e.name==='AbortError'){out.textContent=vis(full||'')+' … (stopped)'}else{out.parentNode.classList.add('err');out.textContent='Claude error: '+e.message}}
+  }catch(e){if(e.name==='AbortError'){out.textContent=plain(vis(full||''))+' … (stopped)'}else{out.parentNode.classList.add('err');out.textContent='Claude error: '+e.message}}
   finally{st.busy=false;st.ctrl=null}
   return ok}
 
