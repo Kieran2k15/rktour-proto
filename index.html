@@ -67,6 +67,8 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 <section id="settings">
   <label for="key">Claude API key (stored only on this phone)</label>
   <input id="key" type="password" autocomplete="off" placeholder="sk-ant-...">
+  <label for="gkey">Google Places API key (optional, richer place data)</label>
+  <input id="gkey" type="password" autocomplete="off" placeholder="AIza...">
   <label for="model">Model</label>
   <select id="model"><option value="claude-sonnet-5-5">Sonnet 5.5 (balanced)</option><option value="claude-haiku-5-5">Haiku 5.5 (fastest, cheapest)</option><option value="claude-opus-5-5">Opus 5.5 (richest)</option></select>
   <label for="detail">Story length</label>
@@ -120,7 +122,7 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 {
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem('ats_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('ats_'+k,JSON.stringify(v))}catch(e){}}};
-const S={key:store.get('key',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true),chat:store.get('chat','normal'),voice:store.get('voice','')};
+const S={key:store.get('key',''),gkey:store.get('gkey',''),model:store.get('model','claude-sonnet-5-5'),detail:store.get('detail','rich'),rate:store.get('rate',1),auto:store.get('auto',true),ding:store.get('ding',true),chat:store.get('chat','normal'),voice:store.get('voice','')};
 const st={on:false,pos:null,heading:null,gpsHeading:null,speed:0,area:'',areaFull:'',pois:[],poiAt:null,poiTs:0,geoAt:null,spoken:new Set(),history:[],lastAuto:0,lastAutoPos:null,busy:false,watch:null,wake:null,ctrl:null};
 
 // ---------- geometry ----------
@@ -193,13 +195,33 @@ function fetchT(url,opts={},ms=15000){const c=new AbortController();const t=setT
 const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
 async function overpass(q,ms=15000){let last;for(const u of OVERPASS){try{const r=await fetchT(u,{method:'POST',body:'data='+encodeURIComponent(q)},ms);if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}catch(e){last=e.name==='AbortError'?new Error('timed out'):e}}throw new Error('places server busy ('+(last?.message||'no reply')+')')}
 
+// ---------- Google Places ----------
+const GSIGHT=/tourist_attraction|museum|historical|monument|landmark|temple|place_of_worship|church|mosque|shrine|art_gallery|park|market|palace|castle|viewpoint|zoo|aquarium|cultural/;
+let gWarned=false;
+async function googleNearby(p,radius,rank,max=20){if(!S.gkey)return [];
+  const body={maxResultCount:max,rankPreference:rank||'POPULARITY',languageCode:'en',locationRestriction:{circle:{center:{latitude:p.lat,longitude:p.lon},radius}}};
+  const mask='places.id,places.displayName,places.location,places.primaryType,places.primaryTypeDisplayName,places.types,places.viewport,places.rating,places.userRatingCount,places.regularOpeningHours.openNow,places.editorialSummary';
+  try{const r=await fetchT('https://places.googleapis.com/v1/places:searchNearby',{method:'POST',headers:{'content-type':'application/json','X-Goog-Api-Key':S.gkey,'X-Goog-FieldMask':mask},body:JSON.stringify(body)},12000);
+    const j=await r.json();if(!r.ok)throw new Error(j.error?.message||('HTTP '+r.status));
+    return (j.places||[]).map(g=>{const t=(g.types||[]).join(' ')+' '+(g.primaryType||'');const n=g.userRatingCount||0;const v=g.viewport;
+      return {id:'g'+g.id,name:g.displayName?.text||'?',alt:'',kind:g.primaryTypeDisplayName?.text||(g.primaryType||'place').replace(/_/g,' '),lat:g.location.latitude,lon:g.location.longitude,
+        bb:v?{minlat:v.low.latitude,minlon:v.low.longitude,maxlat:v.high.latitude,maxlon:v.high.longitude}:null,src:'google',
+        summary:g.editorialSummary?.text||'',rating:g.rating||null,reviews:n,open:g.regularOpeningHours?.openNow,
+        score:(GSIGHT.test(t)?2:0)+(n>2000?2:n>200?1:0)+(g.editorialSummary?1:0)}})}
+  catch(e){if(!gWarned){gWarned=true;add('err','Google Places failed ('+(e.name==='AbortError'?'timed out':e.message)+'). Using OpenStreetMap only. Check the key and that Places API (New) is enabled.','Google')}return []}}
+const normName=t=>t.toLowerCase().replace(/^(wat|the)\s+/,'').replace(/[^a-z0-9]/g,'');
+function mergePois(osm,goo){const out=[...goo];osm.forEach(o=>{const dup=goo.find(g=>(normName(g.name)===normName(o.name)||normName(g.name).includes(normName(o.name))&&normName(o.name).length>4)&&dist(g,o)<150);
+  if(dup){if(o.bb&&!dup.bbOsm){dup.bb=o.bb;dup.bbOsm=true}dup.score=Math.max(dup.score||0,o.score||0);if(o.alt&&!dup.alt)dup.alt=o.alt}else out.push(o)});return out}
+function extra(o){return [o.rating?`${o.rating}★ (${o.reviews})`:'',o.open===false?'closed now':o.open===true?'open now':'',o.summary?'“'+o.summary+'”':''].filter(Boolean).join(', ')}
+
 // ---------- data ----------
 async function refreshPlaces(force){const p=st.pos;if(!p)return;if(!force&&st.poiAt&&dist(p,st.poiAt)<150&&Date.now()-st.poiTs<180000)return;
   st.poiAt={...p};st.poiTs=Date.now();const r=st.speed>7?900:350;
   const q=`[out:json][timeout:15];(nwr(around:${r},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|artwork|gallery"];nwr(around:${r},${p.lat},${p.lon})[historic][name];nwr(around:${r},${p.lat},${p.lon})[amenity~"place_of_worship|marketplace"][name];nwr(around:${r},${p.lat},${p.lon})[leisure=park][name];nwr(around:${r},${p.lat},${p.lon})[man_made~"tower|bridge"][name];);out tags bb 60;`;
-  try{const j=await overpass(q);
-    st.pois=(st.route?st.route.stops.filter(o=>dist(p,o)>r):[]).concat(j.elements.map(e=>{const t=e.tags||{},bb=e.bounds||null,lat=e.lat??(bb?(bb.minlat+bb.maxlat)/2:null),lon=e.lon??(bb?(bb.minlon+bb.maxlon)/2:null);const name=t['name:en']||t.name;if(!name||lat==null)return null;
-      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,bb,wiki:t.wikipedia||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}).filter(Boolean));
+  const gp=(S.gkey&&(!st.gAt||dist(p,st.gAt)>200))?googleNearby(p,Math.min(r,500),'POPULARITY').then(g=>{st.gAt={...p};st.gPois=g;return g}):Promise.resolve(st.gPois||[]);
+  try{const [j,gg]=await Promise.all([overpass(q).catch(e=>{if(!S.gkey)throw e;return {elements:[]}}),gp]);
+    st.pois=(st.route?st.route.stops.filter(o=>dist(p,o)>r):[]).concat(mergePois(j.elements.map(e=>{const t=e.tags||{},bb=e.bounds||null,lat=e.lat??(bb?(bb.minlat+bb.maxlat)/2:null),lon=e.lon??(bb?(bb.minlon+bb.maxlon)/2:null);const name=t['name:en']||t.name;if(!name||lat==null)return null;
+      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,bb,wiki:t.wikipedia||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}).filter(Boolean),gg));
     updatePois();}catch(e){add('err','Could not load nearby places: '+e.message,'OpenStreetMap')}}
 function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);chip('cPois',st.pois.length+' places');drawRing();updateMap()}
 async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<120))return;st.geoAt={...p};
@@ -210,7 +232,7 @@ async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<1
 
 // ---------- context + Claude ----------
 function context(){const p=st.pos;if(!p)return `Local time: ${new Date().toLocaleString()}\nLocation: unknown (no GPS fix yet). Say so if location matters.`;const h=facing();const lines=[`Local time: ${new Date().toLocaleString()}`,`Position: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (±${Math.round(p.acc)} m)`,`Address: ${st.areaFull||'unknown'}`,`Moving: ${mode()} at ${(st.speed*3.6).toFixed(0)} km/h`,`Facing: ${h==null?'unknown, so do not give left or right':Math.round(h)+'° (directions below already account for this)'}`];
-  const near=st.pois.slice(0,15).map(o=>`- ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${st.spoken.has(o.id)?', already covered':''}`);
+  const near=st.pois.slice(0,15).map(o=>`- ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${extra(o)?', '+extra(o):''}${st.spoken.has(o.id)?', already covered':''}`);
   return lines.join('\n')+'\nNearby places from OpenStreetMap:\n'+(near.join('\n')||'- none found')}
 const SYSTEM=`You are a live audio tour guide speaking into a traveller's earphones as they move through a city. Your words are read aloud by text-to-speech, so write plain spoken sentences: no markdown, lists, emoji, headings or parentheses-heavy asides.
 Be specific and vivid: history, why things look the way they do, local life, what to notice right now. Prefer the neighbourhood's character and the nearest interesting thing over generic facts.
@@ -284,10 +306,10 @@ async function planRoute(){unlockAudio();if(!S.key){openSettings();add('err','Ad
   const btn=$('routeBtn');btn.textContent='Planning…';btn.disabled=true;
   try{btn.textContent='Finding you…';if(!st.pos)await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(g=>{onPos(g);ok()},no,{enableHighAccuracy:true,timeout:20000}));
     const p=st.pos,R2=1200;const q=`[out:json][timeout:20];(nwr(around:${R2},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|gallery"][name];nwr(around:${R2},${p.lat},${p.lon})[historic][name];nwr(around:${R2},${p.lat},${p.lon})[amenity=place_of_worship][name][wikidata];nwr(around:${R2},${p.lat},${p.lon})[amenity=marketplace][name];nwr(around:${R2},${p.lat},${p.lon})[leisure=park][name];);out tags bb 150;`;
-    btn.textContent='Finding places…';const j=await overpass(q,20000);
-    const seen=new Set();let c=j.elements.map(poiFrom).filter(o=>o&&!seen.has(o.name)&&seen.add(o.name));c.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});
+    btn.textContent='Finding places…';const [j,gg]=await Promise.all([overpass(q,20000).catch(e=>{if(!S.gkey)throw e;return {elements:[]}}),googleNearby(p,R2,'POPULARITY')]);
+    const seen=new Set();let c=mergePois(j.elements.map(poiFrom).filter(o=>o&&!seen.has(o.name)&&seen.add(o.name)),gg);c.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});
     c=c.sort((a,b)=>(b.score-a.score)||(a.d-b.d)).slice(0,40);if(c.length<3)throw new Error('not enough named places nearby to plan a route');
-    const list=c.map((o,i)=>`${i}. ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}] x=${Math.round(o.d*Math.sin(rad(o.b)))}m east, y=${Math.round(o.d*Math.cos(rad(o.b)))}m north${o.hours?', hours: '+o.hours:''}${o.score>=3?', well known':''}`).join('\n');
+    const list=c.map((o,i)=>`${i}. ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}] x=${Math.round(o.d*Math.sin(rad(o.b)))}m east, y=${Math.round(o.d*Math.cos(rad(o.b)))}m north${o.hours?', hours: '+o.hours:''}${o.score>=3?', well known':''}${extra(o)?', '+extra(o):''}`).join('\n');
     add('q','Plan me a walk for the next hour','You');btn.textContent='Planning with Claude…';
     const plan=await claudeJSON(`Plan a walking route for the next 60 minutes starting from my position (x=0, y=0). Local time is ${new Date().toLocaleString()} at ${st.areaFull||'my location'}.
 Walking pace is about 4.5 km/h. Total time including time spent at stops must be about 60 minutes. Pick 3 to 6 stops from the list, ordered so the walk flows without backtracking (use the x/y offsets in metres). Consider time of day and any opening hours given; if a place is likely closed by the time I arrive, skip it. Prefer variety and the best-known places.
@@ -352,9 +374,9 @@ $('camIn').onchange=async()=>{const f=$('camIn').files[0];$('camIn').value='';if
   const data=c.toDataURL('image/jpeg',0.8).split(',')[1];const q=$('askTxt').value.trim()||'What is this I am looking at? Use my location to identify it if you can.';$('askTxt').value='';add('q','Photo: '+q,'You');claude(q,{image:data})};
 
 // ---------- settings ----------
-function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding;$('chat').value=S.chat;fillVoices()}
+function openSettings(){$('settings').classList.add('open');$('key').value=S.key;$('gkey').value=S.gkey;$('model').value=S.model;$('detail').value=S.detail;$('rate').value=S.rate;$('auto').checked=S.auto;$('ding').checked=S.ding;$('chat').value=S.chat;fillVoices()}
 $('setBtn').onclick=()=>$('settings').classList.contains('open')?$('settings').classList.remove('open'):openSettings();
-$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;S.voice=$('voice').value;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
+$('saveSet').onclick=()=>{S.key=$('key').value.trim();S.gkey=$('gkey').value.trim();st.gAt=null;S.model=$('model').value;S.detail=$('detail').value;S.rate=+$('rate').value;S.auto=$('auto').checked;S.ding=$('ding').checked;S.chat=$('chat').value;S.voice=$('voice').value;for(const k in S)store.set(k,S[k]);$('settings').classList.remove('open')};
 $('startBtn').onclick=()=>st.on?stop():start();
 $('hushBtn').onclick=hush;
 async function hereNow(){unlockAudio();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
@@ -365,8 +387,9 @@ async function hereNow(){unlockAudio();if(!S.key){openSettings();add('err','Add 
       spot=[j.name&&j.name!==a.road?j.name:'',[a.house_number,a.road].filter(Boolean).join(' '),a.neighbourhood||a.quarter||a.suburb].filter(Boolean).join(', ')}catch(e){}
     try{const q=`[out:json][timeout:10];nwr(around:100,${p.lat},${p.lon})[name];out center tags 60;`;const j=await overpass(q,10000);
       close=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat==null)return null;if(t.highway&&!t.historic)return null;
-        const o={name:t['name:en']||t.name,kind:(t.amenity||t.shop||t.tourism||t.historic||t.building||t.leisure||t.office||'place').replace(/_/g,' '),lat,lon};o.d=dist(p,o);o.b=bearing(p,o);return o}).filter(Boolean).sort((x,y)=>x.d-y.d).slice(0,10)}catch(e){}
-    const list=close.map(o=>`- ${o.name} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}`).join('\n')||'- nothing named nearby in OpenStreetMap (the map data here is sparse, so rely on your own knowledge of this street and area)';
+        const o={name:t['name:en']||t.name,kind:(t.amenity||t.shop||t.tourism||t.historic||t.building||t.leisure||t.office||'place').replace(/_/g,' '),lat,lon};o.d=dist(p,o);o.b=bearing(p,o);return o}).filter(Boolean)}catch(e){}
+    const gg=await googleNearby(p,100,'DISTANCE');gg.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});close=mergePois(close,gg).sort((x,y)=>x.d-y.d).slice(0,12);
+    const list=close.map(o=>`- ${o.name} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${extra(o)?', '+extra(o):''}`).join('\n')||'- nothing named nearby in OpenStreetMap (the map data here is sparse, so rely on your own knowledge of this street and area)';
     claude(`SPOT MODE. Ignore the wider neighbourhood. Talk only about the exact spot where I am standing.
 Exact spot from the address lookup: ${spot||'unknown'} (GPS accuracy ±${Math.round(p.acc)} m).
 Named things within 100 m, nearest first:
