@@ -29,7 +29,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 #area{color:var(--acc);font-weight:600;margin-top:4px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chip{font-size:13px;padding:3px 10px;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
-.chip.ok{color:var(--ok)}#cNext{color:var(--acc);border-color:var(--acc)}#cNext[hidden]{display:none}
+.chip.ok{color:var(--ok)}#cNext{color:var(--acc);border-color:var(--acc)}#cNext[hidden],#cFocus[hidden]{display:none}#cFocus{color:var(--ok);border-color:var(--ok)}
 .route ol{margin:6px 0 0;padding-left:22px}.route li{margin:4px 0}.route li.done{opacity:.5;text-decoration:line-through}.route .why{color:var(--mute);font-size:14px}
 .num{width:26px;height:26px;border-radius:50%;background:#f2a33a;color:#1d1206;font:600 13px/26px Inter,sans-serif;text-align:center;border:2px solid #14100c}.num.done{background:#8a755c}.chip.bad{color:var(--bad)}
 .fig{position:relative;height:260px;margin:14px 0;background:radial-gradient(circle at 50% 50%,#2a2118 0,#14100c 70%);border-radius:20px;border:1px solid var(--line);overflow:hidden}
@@ -53,7 +53,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
   <div><h1>Ask the Street</h1><div id="area">Not started</div></div>
   <div style="display:flex;gap:6px;flex:none"><button id="intBtn" aria-label="Interests">Interests</button><button id="setBtn" aria-label="Settings">Settings</button></div>
 </header>
-<div class="chips"><span class="chip" id="cGps">GPS –</span><span class="chip" id="cHead">Heading –</span><span class="chip" id="cMode">Mode –</span><span class="chip" id="cPois">0 places</span><span class="chip" id="cNext" hidden></span></div>
+<div class="chips"><span class="chip" id="cGps">GPS –</span><span class="chip" id="cHead">Heading –</span><span class="chip" id="cMode">Mode –</span><span class="chip" id="cPois">0 places</span><span class="chip" id="cNext" hidden></span><span class="chip" id="cFocus" hidden></span></div>
 <div class="fig" id="fig"><div id="map"></div><svg id="ring"></svg><div class="figbtns"><button id="viewBtn">Compass</button><button id="centerBtn">Recenter</button><button id="routeBtn">Route</button><button id="pocketBtn">Pocket</button></div></div>
 
 <style>
@@ -266,13 +266,24 @@ async function wikiFor(o){if(!o)return '';const key=o.id||o.name;if(wikiCache.ha
 // ---------- data ----------
 async function refreshPlaces(force){const p=st.pos;if(!p)return;if(!force&&st.poiAt&&dist(p,st.poiAt)<150&&Date.now()-st.poiTs<180000)return;
   st.poiAt={...p};st.poiTs=Date.now();const r=st.speed>7?900:350;
-  const q=`[out:json][timeout:15];(nwr(around:${r},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|artwork|gallery"];nwr(around:${r},${p.lat},${p.lon})[historic][name];nwr(around:${r},${p.lat},${p.lon})[amenity~"place_of_worship|marketplace"][name];nwr(around:${r},${p.lat},${p.lon})[leisure=park][name];nwr(around:${r},${p.lat},${p.lon})[man_made~"tower|bridge"][name];);out tags bb 60;`;
+  const q=`[out:json][timeout:15];(nwr(around:${r},${p.lat},${p.lon})[tourism~"attraction|museum|viewpoint|artwork|gallery"];nwr(around:${r},${p.lat},${p.lon})[historic][name];nwr(around:${r},${p.lat},${p.lon})[amenity~"place_of_worship|marketplace"][name];nwr(around:${r},${p.lat},${p.lon})[leisure=park][name];nwr(around:${r},${p.lat},${p.lon})[man_made~"tower|bridge"][name];nwr(around:${r},${p.lat},${p.lon})[natural~"waterfall|peak|cave_entrance|spring|hot_spring"][name];nwr(around:${r},${p.lat},${p.lon})[waterway=waterfall][name];);out tags bb 60;`;
   const gp=(S.gkey&&(!st.gAt||dist(p,st.gAt)>200))?googleNearby(p,Math.min(r,500),'POPULARITY').then(g=>{st.gAt={...p};st.gPois=g;return g}):Promise.resolve(st.gPois||[]);
   try{const [j,gg]=await Promise.all([overpass(q).catch(e=>{if(!S.gkey)throw e;return {elements:[]}}),gp]);
     st.pois=(st.route?st.route.stops.filter(o=>dist(p,o)>r):[]).concat(mergePois(j.elements.map(e=>{const t=e.tags||{},bb=e.bounds||null,lat=e.lat??(bb?(bb.minlat+bb.maxlat)/2:null),lon=e.lon??(bb?(bb.minlon+bb.maxlon)/2:null);const name=t['name:en']||t.name;if(!name||lat==null)return null;
-      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,bb,wiki:t.wikipedia||'',wd:t.wikidata||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}).filter(Boolean),gg));
+      const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||t.natural||t.waterway||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,bb,wiki:t.wikipedia||'',wd:t.wikidata||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)+(/waterfall|peak|cave|spring/.test((t.natural||'')+(t.waterway||''))?2:0)}}).filter(Boolean),gg));
     updatePois();}catch(e){add('err','Could not load nearby places: '+e.message,'OpenStreetMap')}}
 function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);{const g=st.pois.filter(o=>o.src==='google').length;chip('cPois',st.pois.length+' places'+(S.gkey?' · '+g+' Google':''),S.gkey&&!g?'bad':'')}drawRing();updateMap()}
+// ---------- focus area (park, reserve, big site) ----------
+const FOCUS_RANK=[['boundary','national_park',6],['boundary','protected_area',5],['leisure','nature_reserve',5],['historic','archaeological_site',4],['tourism','zoo',4],['tourism','theme_park',4],['tourism','attraction',3],['amenity','university',2],['leisure','park',2]];
+async function refreshFocus(){const p=st.pos;if(!p||(st.focAt&&dist(p,st.focAt)<120))return;st.focAt={...p};
+  const q=`[out:json][timeout:10];is_in(${p.lat},${p.lon})->.a;(area.a[boundary~"national_park|protected_area"][name];area.a[leisure~"nature_reserve|park"][name];area.a[historic=archaeological_site][name];area.a[tourism~"zoo|theme_park|attraction"][name];area.a[amenity=university][name];);out tags;`;
+  let best=null;try{const j=await overpass(q,10000);for(const e of j.elements){const t=e.tags||{};for(const [k,v,w] of FOCUS_RANK)if(t[k]===v&&(!best||w>best.w)){best={w,id:'f'+e.id,name:t['name:en']||t.name,kind:(t.protect_class&&t.boundary==='protected_area'?'protected area':v.replace(/_/g,' ')),wiki:t.wikipedia||'',wd:t.wikidata||''}}}}catch(e){return}
+  if(best&&best.w<3&&!best.wd)best=null;const prev=st.focus;
+  if(best&&(!prev||prev.id!==best.id)){st.focus=best;st.focusRef=await wikiFor(best);chip('cFocus','In '+best.name);$('cFocus').hidden=false;
+    if(st.on&&S.auto&&!st.busy&&Date.now()-st.lastAuto>30000){st.lastAuto=Date.now();st.spoken.add(best.id);hush();
+      claude(`I have just entered ${best.name} (${best.kind}). From now until I leave, this is the focus. Welcome me in: what this place is, why it matters, and what to look and listen for in the first stretch.`,{auto:true,ref:st.focusRef})}}
+  else if(!best&&prev){st.focus=null;st.focusRef='';$('cFocus').hidden=true;if(st.on&&S.auto)say(`You've left ${prev.name}.`)}}
+
 async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<120))return;st.geoAt={...p};
   try{const r=await fetchT(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
     const area=a.neighbourhood||a.quarter||a.suburb||a.city_district||a.village||a.town||a.city||'';const prev=st.area;st.area=area;
@@ -282,6 +293,7 @@ async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<1
 // ---------- context + Claude ----------
 function context(){const p=st.pos;if(!p)return `Local time: ${new Date().toLocaleString()}\nLocation: unknown (no GPS fix yet). Say so if location matters.`;const h=facing();const lines=[`Local time: ${new Date().toLocaleString()}`,`Position: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (±${Math.round(p.acc)} m)`,`Address: ${st.areaFull||'unknown'}`,`Moving: ${mode()} at ${(st.speed*3.6).toFixed(0)} km/h`,`Facing: ${h==null?'unknown, so do not give left or right':Math.round(h)+'° (directions below already account for this)'}`];
   const pool=st.pois.slice(0,30),evd=pool.filter(o=>!isSight(o));const near=pool.filter(isSight).slice(0,15).map(o=>`- ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${extra(o)?', '+extra(o):''}${st.spoken.has(o.id)?', already covered':''}`);
+  if(st.focus)lines.push(`FOCUS: You are inside ${st.focus.name} (${st.focus.kind}). Until the traveller leaves it, make it the frame for everything: relate stories to it (its landscape, ecology, wildlife, trails, history, the people who live or work here, rules and safety, what to look and listen for right now). Mention things outside it only if exceptional.${st.focusRef?' Facts about it: '+st.focusRef.slice(0,700):''}`);
   return lines.join('\n')+'\nNearby sights:\n'+(near.join('\n')||'- none found in the map data')+(evd.length?'\n'+everydaySummary(evd):'')}
 const SYSTEM=`You are a brilliant local guide speaking into a curious traveller's earphones as they walk a city. Your words are read aloud by text-to-speech, so write plain, warm spoken sentences: no markdown, lists, emoji or headings.
 What travellers care about: history and the stories behind places; religion and ritual; food and what to try; how locals live, work and spend their day; local trades and industries and why they cluster where they do; architecture and why buildings look the way they do; customs, etiquette and small things to notice right now.
@@ -392,7 +404,7 @@ function onPos(g){if(st.watch==null)setTimeout(startWatch,0);const c=g.coords;co
   if(raw!=null){raw=Math.min(raw,40);st.vs=st.vs==null?raw:st.vs*0.75+raw*0.25}st.speed=st.vs||0;st.posTs=g.timestamp;
   if(c.heading!=null&&!isNaN(c.heading))st.gpsHeading=c.heading;
   chip('cGps','GPS ±'+Math.round(c.accuracy)+' m',c.accuracy<30?'ok':c.accuracy>80?'bad':'');chip('cMode',mode());
-  updatePois();updateMap();updateNext();refreshPlaces();refreshArea();
+  updatePois();updateMap();updateNext();refreshPlaces();refreshArea();refreshFocus();
   if(!prev&&st.on){setTimeout(()=>narrate('start'),2500)}else lookAhead()}
 function onOrient(e){let h=null;if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;else if(e.absolute&&e.alpha!=null)h=(360-e.alpha)%360;
   if(h==null)return;st.heading=h;chip('cHead','Facing '+['N','NE','E','SE','S','SW','W','NW'][Math.round(h/45)%8],'ok');const now=Date.now();if(now-(st.drawAt||0)>150){st.drawAt=now;drawRing();const sv=meMk?.getElement()?.querySelector('svg');if(sv)sv.style.transform=`rotate(${facing()??0}deg)`}}
