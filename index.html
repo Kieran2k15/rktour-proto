@@ -196,7 +196,7 @@ function updateMap(){initMap();if(!map)return;const p=st.pos;
         const btn=document.createElement('button');btn.textContent='Tell me about this';btn.onclick=()=>{map.closePopup();tellAbout(o)};d.append(b,k,btn);return d});poiMk.set(o.id,m)}
     else m.setStyle({fillColor:col})});
   for(const [id,m] of poiMk)if(!seen.has(id)){m.remove();poiMk.delete(id)}}
-async function tellAbout(o){st.spoken.add(o.id);add('q','Tell me about '+o.name,'You');const ref=await wikiFor(o);claude(`Tell me about ${o.name} [${o.kind}], about ${Math.round(o.d||0)} m away, ${o.b!=null?relDir(o.b):''}. What is it, its story, and what should I look for?`,{ref});updateMap()}
+async function tellAbout(o){st.spoken.add(o.id);add('q','Tell me about '+o.name,'You');const ref=await wikiFor(o);claude(`Tell me about ${o.name} [${o.kind}], about ${Math.round(o.d||0)} m away, ${o.b!=null?relDir(o.b):''}. What is it, its story, and what should I look for?`,{ref,place:o.name});updateMap()}
 $('viewBtn').onclick=()=>{const f=$('fig');f.classList.toggle('compass');$('viewBtn').textContent=f.classList.contains('compass')?'Map':'Compass';if(!f.classList.contains('compass'))map?.invalidateSize();drawRing()};
 $('centerBtn').onclick=()=>{follow=true;$('centerBtn').style.borderColor='';if(st.pos&&map)map.setView([st.pos.lat,st.pos.lon],Math.max(map.getZoom(),16))};
 setTimeout(initMap,0);
@@ -290,6 +290,14 @@ async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<1
     st.areaFull=[a.road,a.neighbourhood||a.quarter,a.suburb,a.city||a.town,a.country].filter(Boolean).join(', ');$('area').textContent=st.areaFull||'Somewhere';
     if(st.on&&S.auto&&prev&&area&&prev!==area&&Date.now()-st.lastAuto>(GAP[S.chat]||180000))narrate('area',`I've just entered ${area}.`)}catch(e){}}
 
+// ---------- trip memory (per day, saved on this phone) ----------
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const trip={day:today(),log:store.get('log_'+today(),[]),spoken:store.get('spoken_'+today(),[])};
+trip.spoken.forEach(id=>st.spoken.add(id));
+function saveTrip(){if(trip.day!==today()){trip.day=today();trip.log=[];trip.spoken=[]}trip.spoken=[...st.spoken].slice(-400);store.set('log_'+trip.day,trip.log.slice(-200));store.set('spoken_'+trip.day,trip.spoken)}
+function logTold(place,topics){trip.log.push({t:new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),place,topics});saveTrip()}
+function toldSummary(){const l=trip.day===today()?trip.log.slice(-40):[];return l.length?'ALREADY TOLD TODAY (never repeat these facts; build on them or refer back briefly instead):\n'+l.map(x=>`- ${x.t} ${x.place}: ${x.topics}`).join('\n'):''}
+
 // ---------- context + Claude ----------
 function context(){const p=st.pos;if(!p)return `Local time: ${new Date().toLocaleString()}\nLocation: unknown (no GPS fix yet). Say so if location matters.`;const h=facing();const lines=[`Local time: ${new Date().toLocaleString()}`,`Position: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (±${Math.round(p.acc)} m)`,`Address: ${st.areaFull||'unknown'}`,`Moving: ${mode()} at ${(st.speed*3.6).toFixed(0)} km/h`,`Facing: ${h==null?'unknown, so do not give left or right':Math.round(h)+'° (directions below already account for this)'}`];
   const pool=st.pois.slice(0,30),evd=pool.filter(o=>!isSight(o));const near=pool.filter(isSight).slice(0,15).map(o=>`- ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${extra(o)?', '+extra(o):''}${st.spoken.has(o.id)?', already covered':''}`);
@@ -301,14 +309,15 @@ Ordinary businesses (hardware, building supplies, phone shops, offices, garages,
 Before you say anything, ask: would a curious visitor find this genuinely interesting? If not, pick something else nearby, or a bigger story about this place, its people, history or way of life. Never fill time with mundane details.
 Be specific and vivid, and connect what is in front of the traveller to a bigger story. Prefer one great story over several thin facts.
 Directions: only use the relative directions given in the context (they come from the phone's compass). Never invent left or right.
-Be honest: if you are not sure what something is, say so briefly. Do not invent opening hours, prices or dates. Do not repeat stories marked already covered or told in earlier turns.`;
-async function claude(userText,{image,auto,len:LEN,ref}={}){if(auto&&!st.busy&&S.key)chime();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
+Be honest: if you are not sure what something is, say so briefly. Do not invent opening hours, prices or dates. Do not repeat stories marked already covered, listed as already told today, or told in earlier turns.
+After your spoken answer, add one final line starting with TOPICS: followed by 2 to 5 short comma-separated notes of the specific facts and themes you covered (for example: kat means market, Mae Wang valley trade). That line is never read aloud.`;
+async function claude(userText,{image,auto,len:LEN,ref,place}={}){if(auto&&!st.busy&&S.key)chime();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
   if(st.busy)return;st.busy=true;hush();const ctrl=new AbortController();st.ctrl=ctrl;
   const len=LEN||(auto?(S.detail==='short'?'2 to 3 sentences':'4 to 6 sentences'):(S.detail==='short'?'2 to 4 sentences':'up to 8 sentences'));
   const content=[];if(image)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:image}});
-  content.push({type:'text',text:`CONTEXT\n${context()}${interestsText()?`\nTraveller's interests: ${interestsText()}. Lean slightly toward these when choosing what to say, but always cover what is most remarkable here even if it is outside them.`:''}${ref?`\n\nREFERENCE FACTS (from Wikipedia; prefer these over memory for names, dates and figures, and don't contradict them):\n${ref}`:''}\n\nREQUEST\n${userText}\n\nAnswer in ${len}.`});
+  content.push({type:'text',text:`CONTEXT\n${context()}${toldSummary()?'\n'+toldSummary():''}${interestsText()?`\nTraveller's interests: ${interestsText()}. Lean slightly toward these when choosing what to say, but always cover what is most remarkable here even if it is outside them.`:''}${ref?`\n\nREFERENCE FACTS (from Wikipedia; prefer these over memory for names, dates and figures, and don't contradict them):\n${ref}`:''}\n\nREQUEST\n${userText}\n\nAnswer in ${len}.`});
   const msgs=[...st.history.slice(-6),{role:'user',content}];
-  const out=add(auto?'':'q','…',auto?'Guide':'Answer');let full='',buf='',stop='';
+  const out=add(auto?'':'q','…',auto?'Guide':'Answer');let full='',stop='',said=0;const vis=t=>{const k=t.search(/\n?\s*TOPICS\s*:/i);return (k>=0?t.slice(0,k):t.replace(/\n?\s*T(O(P(I(C(S)?)?)?)?)?$/i,'')).trimEnd()};
   try{const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ctrl.signal,headers:{'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
       body:JSON.stringify({model:S.model,max_tokens:1500,system:SYSTEM,stream:true,messages:msgs})});
     if(!res.ok){const t=await res.text();throw new Error(res.status+' '+t.slice(0,200))}
@@ -316,16 +325,18 @@ async function claude(userText,{image,auto,len:LEN,ref}={}){if(auto&&!st.busy&&S
     for(;;){const {done,value}=await rd.read();if(done)break;pend+=dec.decode(value,{stream:true});let i;
       while((i=pend.indexOf('\n'))>=0){const line=pend.slice(0,i).trim();pend=pend.slice(i+1);if(!line.startsWith('data:'))continue;
         let ev;try{ev=JSON.parse(line.slice(5))}catch(e){continue}
-        if(ev.type==='content_block_delta'&&ev.delta?.type==='text_delta'){full+=ev.delta.text;buf+=ev.delta.text;out.textContent=full;
-          let m;while((m=buf.match(/^([\s\S]*?[.!?])(\s+)/))){say(m[1]);buf=buf.slice(m[0].length)}}
+        if(ev.type==='content_block_delta'&&ev.delta?.type==='text_delta'){full+=ev.delta.text;const v=vis(full);out.textContent=v;
+          let m;while((m=v.slice(said).match(/^([\s\S]*?[.!?])(\s+)/))){say(m[1]);said+=m[0].length}}
         if(ev.type==='message_delta'&&ev.delta?.stop_reason)stop=ev.delta.stop_reason;
         if(ev.type==='error')throw new Error(ev.error?.message||'stream error')}}
-    if(buf.trim())say(buf);
-    if(stop==='max_tokens'){out.textContent=full+' … (cut off: answer hit the length limit)'}
-    else if(!stop){out.textContent=full+' … (connection dropped before the end)'}
-    st.history.push({role:'user',content:userText+' [at '+(st.area||'current spot')+']'},{role:'assistant',content:full||'(no answer)'});
+    const shown=vis(full);if(shown.slice(said).trim())say(shown.slice(said));
+    const tm=full.match(/TOPICS\s*:\s*(.+)/i);const topics=(tm?tm[1]:shown.split(/(?<=[.!?])\s/)[0]).trim().slice(0,200);
+    if(shown)logTold(place||st.focus?.name||st.area||'here',topics);
+    if(stop==='max_tokens'){out.textContent=shown+' … (cut off: answer hit the length limit)'}
+    else if(!stop){out.textContent=shown+' … (connection dropped before the end)'}
+    st.history.push({role:'user',content:userText+' [at '+(st.area||'current spot')+']'},{role:'assistant',content:shown||'(no answer)'});
     if(st.history.length>12)st.history=st.history.slice(-12);
-  }catch(e){if(e.name==='AbortError'){out.textContent=(full||'')+' … (stopped)'}else{out.parentNode.classList.add('err');out.textContent='Claude error: '+e.message}}
+  }catch(e){if(e.name==='AbortError'){out.textContent=vis(full||'')+' … (stopped)'}else{out.parentNode.classList.add('err');out.textContent='Claude error: '+e.message}}
   finally{st.busy=false;st.ctrl=null}}
 
 // ---------- auto narration ----------
@@ -344,7 +355,7 @@ function lookAhead(){if(st.on&&routeArrival())return;if(!S.auto||!st.on||st.busy
     const here=st.pois.filter(o=>!st.spoken.has(o.id)&&(o.score||0)>=(MINSCORE[S.chat]||2)&&arrived(o,st.pos)).sort((x,y)=>bbArea(x)-bbArea(y)||x.d-y.d);
     const t=here[0];
     if(t){st.spoken.add(t.id);updateMap();st.lastAuto=Date.now();
-      wikiFor(t).then(ref=>claude(`I have just arrived at ${t.name} [${t.kind}]. I am at it right now (its centre is ${Math.round(t.d)} m away, ${relDir(t.b)}). Tell me about it and what to look at while I am here. No general neighbourhood overview.`,{auto:true,ref}));return}}
+      wikiFor(t).then(ref=>claude(`I have just arrived at ${t.name} [${t.kind}]. I am at it right now (its centre is ${Math.round(t.d)} m away, ${relDir(t.b)}). Tell me about it and what to look at while I am here. No general neighbourhood overview.`,{auto:true,ref,place:t.name}));return}}
   if(S.chat!=='quiet'&&st.lastAutoPos&&dist(st.pos,st.lastAutoPos)>500&&since>gap*2)narrate('roam')}
 // ---------- route ----------
 st.route=null;let routeLayer=null;
@@ -396,7 +407,7 @@ function routeArrival(){const r=st.route;if(!r||r.next>=r.stops.length||!st.pos|
   if(!arrived(n,st.pos)||Date.now()-st.lastAuto<30000||st.busy||speaking())return false;
   r.next++;st.spoken.add(n.id);st.lastAuto=Date.now();drawRoute();const nx=r.stops[r.next];
   if(nx){nx.d=dist(st.pos,nx);nx.b=bearing(st.pos,nx)}
-  wikiFor(n).then(ref=>claude(`I have arrived at stop ${r.next} of ${r.stops.length} on my walk: ${n.name} [${n.kind}]. I am here now. Tell me about it and what to look at, and suggest spending about ${n.minutes} minutes. ${nx?`Then, in one final sentence, tell me the next stop is ${nx.name}, about ${Math.round(nx.d)} m ${relDir(nx.b)} in a straight line, and to follow the orange line on the map.`:'This is the last stop, so end by saying the walk is complete.'}`,{auto:true,ref}));return true}
+  wikiFor(n).then(ref=>claude(`I have arrived at stop ${r.next} of ${r.stops.length} on my walk: ${n.name} [${n.kind}]. I am here now. Tell me about it and what to look at, and suggest spending about ${n.minutes} minutes. ${nx?`Then, in one final sentence, tell me the next stop is ${nx.name}, about ${Math.round(nx.d)} m ${relDir(nx.b)} in a straight line, and to follow the orange line on the map.`:'This is the last stop, so end by saying the walk is complete.'}`,{auto:true,ref,place:n.name}));return true}
 
 // ---------- sensors ----------
 function onPos(g){if(st.watch==null)setTimeout(startWatch,0);const c=g.coords;const prev=st.pos;st.pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy};
