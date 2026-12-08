@@ -138,7 +138,7 @@ function mode(){const v=st.vs||0;if(v<0.6)return 'standing';if(v<2.6)return 'wal
 // ---------- UI ----------
 function chip(id,txt,cls){const c=$(id);c.textContent=txt;c.className='chip'+(cls?' '+cls:'')}
 function add(kind,text,meta){const f=$('feed');const e=f.querySelector('.empty');if(e)e.remove();const d=document.createElement('div');d.className='item '+kind;const m=document.createElement('div');m.className='meta';m.textContent=(meta||'')+' · '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});const p=document.createElement('div');p.textContent=text;d.append(m,p);f.prepend(d);return p}
-function drawRing(){const s=$('ring'),W=s.clientWidth,H=s.clientHeight,cx=W/2,cy=H/2,r=Math.min(W,H)/2-18,h=facing()||0;
+function drawRing(){const s=$('ring'),W=s.clientWidth,H=s.clientHeight;if(W<60||H<60)return;const cx=W/2,cy=H/2,r=Math.min(W,H)/2-18,h=facing()||0;
   const max=Math.max(150,...st.pois.slice(0,12).map(p=>p.d));let g=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#3a2f24"/><circle cx="${cx}" cy="${cy}" r="${r/2}" fill="none" stroke="#2a2118" stroke-dasharray="3 5"/>`;
   g+=`<path d="M${cx} ${cy-14} L${cx+8} ${cy+8} L${cx} ${cy+3} L${cx-8} ${cy+8}Z" fill="#f2a33a"/>`;
   const nA=rad(-h);g+=`<text x="${cx+Math.sin(nA)*(r+10)}" y="${cy-Math.cos(nA)*(r+10)+4}" fill="#b3a594" font-size="12" text-anchor="middle">N</text>`;
@@ -216,6 +216,8 @@ async function overpass(q,ms=15000){let last;for(const u of OVERPASS){try{const 
 // ---------- Google Places ----------
 const GSIGHT=/tourist_attraction|museum|historical|monument|landmark|temple|place_of_worship|church|mosque|shrine|art_gallery|park|market|palace|castle|viewpoint|zoo|aquarium|cultural/;
 let gWarned=false;
+function everydaySummary(arr){const k={};arr.forEach(o=>{const t=(o.kind||'business').toLowerCase();k[t]=(k[t]||0)+1});const parts=Object.entries(k).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([t,n])=>n>1?n+' '+t+'s':t);return parts.length?'Everyday businesses around (background only, not attractions): '+parts.join(', ')+'.':''}
+const isSight=o=>GSIGHT.test((o.kind||'').toLowerCase().replace(/ /g,'_'))||/temple|shrine|museum|monument|memorial|historic|attraction|park|market|viewpoint|gallery|worship|ruins|gate|wall/i.test(o.kind||'')||(o.score||0)>=3;
 async function googleNearby(p,radius,rank,max=20){if(!S.gkey)return [];
   const body={maxResultCount:max,rankPreference:rank||'POPULARITY',languageCode:'en',locationRestriction:{circle:{center:{latitude:p.lat,longitude:p.lon},radius}}};
   const mask='places.id,places.displayName,places.location,places.primaryType,places.primaryTypeDisplayName,places.types,places.viewport,places.rating,places.userRatingCount,places.regularOpeningHours.openNow,places.editorialSummary';
@@ -250,13 +252,15 @@ async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<1
 
 // ---------- context + Claude ----------
 function context(){const p=st.pos;if(!p)return `Local time: ${new Date().toLocaleString()}\nLocation: unknown (no GPS fix yet). Say so if location matters.`;const h=facing();const lines=[`Local time: ${new Date().toLocaleString()}`,`Position: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (±${Math.round(p.acc)} m)`,`Address: ${st.areaFull||'unknown'}`,`Moving: ${mode()} at ${(st.speed*3.6).toFixed(0)} km/h`,`Facing: ${h==null?'unknown, so do not give left or right':Math.round(h)+'° (directions below already account for this)'}`];
-  const near=st.pois.slice(0,15).map(o=>`- ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${extra(o)?', '+extra(o):''}${st.spoken.has(o.id)?', already covered':''}`);
-  return lines.join('\n')+'\nNearby places from OpenStreetMap:\n'+(near.join('\n')||'- none found')}
-const SYSTEM=`You are a live audio tour guide speaking into a traveller's earphones as they move through a city. Your words are read aloud by text-to-speech, so write plain spoken sentences: no markdown, lists, emoji, headings or parentheses-heavy asides.
-Be specific and vivid: history, why things look the way they do, local life, what to notice right now. Prefer the neighbourhood's character and the nearest interesting thing over generic facts.
-Directions: only use the relative directions given in the context (they come from the phone's compass). Never invent left or right. If facing is unknown, use compass directions or landmarks.
-Be honest: if you are not sure what something is, say so briefly. Do not invent opening hours or prices.
-Do not repeat stories marked already covered or told in earlier turns.`;
+  const pool=st.pois.slice(0,30),evd=pool.filter(o=>!isSight(o));const near=pool.filter(isSight).slice(0,15).map(o=>`- ${o.name}${o.alt?' ('+o.alt+')':''} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${extra(o)?', '+extra(o):''}${st.spoken.has(o.id)?', already covered':''}`);
+  return lines.join('\n')+'\nNearby sights:\n'+(near.join('\n')||'- none found in the map data')+(evd.length?'\n'+everydaySummary(evd):'')}
+const SYSTEM=`You are a brilliant local guide speaking into a curious traveller's earphones as they walk a city. Your words are read aloud by text-to-speech, so write plain, warm spoken sentences: no markdown, lists, emoji or headings.
+What travellers care about: history and the stories behind places; religion and ritual; food and what to try; how locals live, work and spend their day; local trades and industries and why they cluster where they do; architecture and why buildings look the way they do; customs, etiquette and small things to notice right now.
+Ordinary businesses (hardware, building supplies, phone shops, offices, garages, pharmacies, convenience stores) are never attractions. Never describe one on its own. Instead, use them as clues: what a street full of them says about the neighbourhood, the local economy, a trade's history, or daily life. One general insight beats a list of shop names.
+Before you say anything, ask: would a curious visitor find this genuinely interesting? If not, pick something else nearby, or a bigger story about this place, its people, history or way of life. Never fill time with mundane details.
+Be specific and vivid, and connect what is in front of the traveller to a bigger story. Prefer one great story over several thin facts.
+Directions: only use the relative directions given in the context (they come from the phone's compass). Never invent left or right.
+Be honest: if you are not sure what something is, say so briefly. Do not invent opening hours, prices or dates. Do not repeat stories marked already covered or told in earlier turns.`;
 async function claude(userText,{image,auto,len:LEN}={}){if(auto&&!st.busy&&S.key)chime();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
   if(st.busy)return;st.busy=true;hush();const ctrl=new AbortController();st.ctrl=ctrl;
   const len=LEN||(auto?(S.detail==='short'?'2 to 3 sentences':'4 to 6 sentences'):(S.detail==='short'?'2 to 4 sentences':'up to 8 sentences'));
@@ -412,14 +416,14 @@ async function hereNow(){unlockAudio();if(!S.key){openSettings();add('err','Add 
       close=j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat==null)return null;if(t.highway&&!t.historic)return null;
         const o={name:t['name:en']||t.name,kind:(t.amenity||t.shop||t.tourism||t.historic||t.building||t.leisure||t.office||'place').replace(/_/g,' '),lat,lon};o.d=dist(p,o);o.b=bearing(p,o);return o}).filter(Boolean)}catch(e){}
     const gg=await googleNearby(p,100,'DISTANCE');gg.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});close=mergePois(close,gg).sort((x,y)=>x.d-y.d).slice(0,12);
-    const list=close.map(o=>`- ${o.name} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${extra(o)?', '+extra(o):''}`).join('\n')||'- nothing named nearby in OpenStreetMap (the map data here is sparse, so rely on your own knowledge of this street and area)';
+    const evdH=close.filter(o=>!isSight(o));const list=close.filter(isSight).map(o=>`- ${o.name} [${o.kind}], ${Math.round(o.d)} m, ${relDir(o.b)}${extra(o)?', '+extra(o):''}`).join('\n')||'- nothing named nearby in OpenStreetMap (the map data here is sparse, so rely on your own knowledge of this street and area)';
     claude(`SPOT MODE. Ignore the wider neighbourhood. Talk only about the exact spot where I am standing.
 Exact spot from the address lookup: ${spot||'unknown'} (GPS accuracy ±${Math.round(p.acc)} m).
-Named things within 100 m, nearest first:
-${list}
+Sights within 100 m, nearest first:
+${list}${evdH.length?'\n'+everydaySummary(evdH):''}
 
-Tell me what this exact spot is: the street or building I am at, then the single nearest notable thing with its distance and direction, and one concrete detail I can see from here. Do not give a neighbourhood or city overview or general history. Never say there is nothing notable. If the list is thin, use what you know about this street, this part of the city, and what is typically visible on a street like this (architecture, shrines, trades, daily life at this time of day) and say clearly which parts are general rather than specific to this building. Keep it short.`,{len:'3 to 4 sentences'})};
-  if(st.pos&&st.on&&st.pos.acc<40)return go();
+Tell me about this exact spot the way a great local guide would. If there is a real sight within the list, lead with it (distance and direction). If what surrounds me is mostly everyday businesses, do not name or describe them one by one: tell me what they reveal about this street, local industry, or how people here live and work, and one thing I can notice right now. No city overview. Never say there is nothing notable; if the map data is thin, use what you know about this street and part of the city, and make clear what is general rather than specific to this building. Keep it short.`,{len:'3 to 4 sentences'})};
+  if(st.pos&&st.pos.acc<40&&Date.now()-(st.posTs||0)<20000)return go();
   navigator.geolocation.getCurrentPosition(g=>{onPos(g);go()},e=>add('err','GPS: '+e.message,'Location'),{enableHighAccuracy:true,maximumAge:0,timeout:20000})}
 $('hereBtn').onclick=hereNow;
 $('testV').onclick=()=>{hush();const keep=S.voice,kr=S.rate;S.voice=$('voice').value;S.rate=+$('rate').value;say("Welcome to Chiang Mai's old city. The moat around you was dug more than seven hundred years ago.");S.voice=keep;S.rate=kr};
