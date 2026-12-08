@@ -107,6 +107,8 @@ input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid va
 .item .meta{font-size:13px;color:var(--mute);margin-bottom:4px}
 .item.q{border-color:#5a4630}.item.err{border-color:var(--bad);color:var(--bad)}
 .empty{color:var(--mute);text-align:center;padding:20px}
+.item .more{display:block;margin-top:10px;min-height:40px;font-size:14px;border-color:var(--acc);color:var(--acc)}
+.item .more:disabled{opacity:.6}
 </style>
 <form id="ask"><input id="askTxt" placeholder="Ask about anything around you…" aria-label="Question"><button>Ask</button></form>
 <div id="feed"><div class="empty">Tap Start. Give location and compass access, then walk.</div></div>
@@ -312,7 +314,7 @@ Directions: only use the relative directions given in the context (they come fro
 Be honest: if you are not sure what something is, say so briefly. Do not invent opening hours, prices or dates. Do not repeat stories marked already covered, listed as already told today, or told in earlier turns.
 After your spoken answer, add one final line starting with TOPICS: followed by 2 to 5 short comma-separated notes of the specific facts and themes you covered (for example: kat means market, Mae Wang valley trade). That line is never read aloud.`;
 async function claude(userText,{image,auto,len:LEN,ref,place}={}){if(auto&&!st.busy&&S.key)chime();if(!S.key){openSettings();add('err','Add your Claude API key in Settings first.','Setup');return}
-  if(st.busy)return;st.busy=true;hush();const ctrl=new AbortController();st.ctrl=ctrl;
+  if(st.busy)return false;st.busy=true;hush();const ctrl=new AbortController();st.ctrl=ctrl;let ok=false;
   const len=LEN||(auto?(S.detail==='short'?'2 to 3 sentences':'4 to 6 sentences'):(S.detail==='short'?'2 to 4 sentences':'up to 8 sentences'));
   const content=[];if(image)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:image}});
   content.push({type:'text',text:`CONTEXT\n${context()}${toldSummary()?'\n'+toldSummary():''}${interestsText()?`\nTraveller's interests: ${interestsText()}. Lean slightly toward these when choosing what to say, but always cover what is most remarkable here even if it is outside them.`:''}${ref?`\n\nREFERENCE FACTS (from Wikipedia; prefer these over memory for names, dates and figures, and don't contradict them):\n${ref}`:''}\n\nREQUEST\n${userText}\n\nAnswer in ${len}.`});
@@ -331,13 +333,25 @@ async function claude(userText,{image,auto,len:LEN,ref,place}={}){if(auto&&!st.b
         if(ev.type==='error')throw new Error(ev.error?.message||'stream error')}}
     const shown=vis(full);if(shown.slice(said).trim())say(shown.slice(said));
     const tm=full.match(/TOPICS\s*:\s*(.+)/i);const topics=(tm?tm[1]:shown.split(/(?<=[.!?])\s/)[0]).trim().slice(0,200);
-    if(shown)logTold(place||st.focus?.name||st.area||'here',topics);
+    if(shown){logTold(place||st.focus?.name||st.area||'here',topics);moreBtn(out.parentNode,{place:place||st.focus?.name||'',ref,story:shown});ok=true}
     if(stop==='max_tokens'){out.textContent=shown+' … (cut off: answer hit the length limit)'}
     else if(!stop){out.textContent=shown+' … (connection dropped before the end)'}
     st.history.push({role:'user',content:userText+' [at '+(st.area||'current spot')+']'},{role:'assistant',content:shown||'(no answer)'});
     if(st.history.length>12)st.history=st.history.slice(-12);
   }catch(e){if(e.name==='AbortError'){out.textContent=vis(full||'')+' … (stopped)'}else{out.parentNode.classList.add('err');out.textContent='Claude error: '+e.message}}
-  finally{st.busy=false;st.ctrl=null}}
+  finally{st.busy=false;st.ctrl=null}
+  return ok}
+
+// ---------- tell me more ----------
+// Each finished answer gets a button that goes deeper on the same place, chainable.
+function moreBtn(item,{place,ref,story}){const b=document.createElement('button');b.type='button';b.className='more';b.textContent='Tell me more';
+  b.onclick=async()=>{unlockAudio();b.disabled=true;b.textContent='Going deeper…';
+    if(st.busy){hush();await new Promise(r=>setTimeout(r,400))}
+    const what=place||'that';st.lastAuto=Date.now();add('q','Tell me more'+(place?' about '+place:''),'You');
+    const ok=await claude(`Tell me more about ${what}. You just told me this: "${story.slice(0,900)}"
+Go deeper with NEW material only: the backstory, the people involved, surprising or little-known details, and specific things I can look for or do here right now. Do not restate anything from that answer or from the already-told list; that list is what to avoid repeating, not a reason to change the subject. Stay on ${what}.`,{ref,place});
+    if(ok)b.remove();else{b.disabled=false;b.textContent='Tell me more'}};
+  item.append(b)}
 
 // ---------- auto narration ----------
 function narrate(kind,extra){if(st.busy||speaking())return;st.lastAuto=Date.now();st.lastAutoPos={...st.pos};
