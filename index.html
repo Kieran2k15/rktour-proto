@@ -226,7 +226,7 @@ async function googleNearby(p,radius,rank,max=20){if(!S.gkey)return [];
         bb:v?{minlat:v.low.latitude,minlon:v.low.longitude,maxlat:v.high.latitude,maxlon:v.high.longitude}:null,src:'google',
         summary:g.editorialSummary?.text||'',rating:g.rating||null,reviews:n,open:g.regularOpeningHours?.openNow,
         score:(GSIGHT.test(t)?2:0)+(n>2000?2:n>200?1:0)+(g.editorialSummary?1:0)}})}
-  catch(e){if(!gWarned){gWarned=true;add('err','Google Places failed ('+(e.name==='AbortError'?'timed out':e.message)+'). Using OpenStreetMap only. Check the key and that Places API (New) is enabled.','Google')}return []}}
+  catch(e){st.gErr=e.name==='AbortError'?'timed out':e.message;if(!gWarned){gWarned=true;add('err','Google Places failed ('+(e.name==='AbortError'?'timed out':e.message)+'). Using OpenStreetMap only. Check the key and that Places API (New) is enabled.','Google')}return []}}
 const normName=t=>t.toLowerCase().replace(/^(wat|the)\s+/,'').replace(/[^a-z0-9]/g,'');
 function mergePois(osm,goo){const out=[...goo];osm.forEach(o=>{const dup=goo.find(g=>(normName(g.name)===normName(o.name)||normName(g.name).includes(normName(o.name))&&normName(o.name).length>4)&&dist(g,o)<150);
   if(dup){if(o.bb&&!dup.bbOsm){dup.bb=o.bb;dup.bbOsm=true}dup.score=Math.max(dup.score||0,o.score||0);if(o.alt&&!dup.alt)dup.alt=o.alt}else out.push(o)});return out}
@@ -241,7 +241,7 @@ async function refreshPlaces(force){const p=st.pos;if(!p)return;if(!force&&st.po
     st.pois=(st.route?st.route.stops.filter(o=>dist(p,o)>r):[]).concat(mergePois(j.elements.map(e=>{const t=e.tags||{},bb=e.bounds||null,lat=e.lat??(bb?(bb.minlat+bb.maxlat)/2:null),lon=e.lon??(bb?(bb.minlon+bb.maxlon)/2:null);const name=t['name:en']||t.name;if(!name||lat==null)return null;
       const kind=t.tourism||t.historic||t.amenity||t.leisure||t.man_made||'place';return {id:e.type+e.id,name,alt:t.name!==name?t.name:'',kind:(t.religion?t.religion+' ':'')+kind.replace(/_/g,' '),lat,lon,bb,wiki:t.wikipedia||'',score:(t.wikipedia||t.wikidata?3:0)+(/attraction|museum|viewpoint/.test(t.tourism||'')?2:0)+(t.historic?2:0)+(t.amenity==='place_of_worship'?1:0)+(t.amenity==='marketplace'?1:0)}}).filter(Boolean),gg));
     updatePois();}catch(e){add('err','Could not load nearby places: '+e.message,'OpenStreetMap')}}
-function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);chip('cPois',st.pois.length+' places');drawRing();updateMap()}
+function updatePois(){const p=st.pos;if(!p)return;st.pois.forEach(o=>{o.d=dist(p,o);o.b=bearing(p,o)});st.pois.sort((a,b)=>a.d-b.d);{const g=st.pois.filter(o=>o.src==='google').length;chip('cPois',st.pois.length+' places'+(S.gkey?' · '+g+' Google':''),S.gkey&&!g?'bad':'')}drawRing();updateMap()}
 async function refreshArea(){const p=st.pos;if(!p||(st.geoAt&&dist(p,st.geoAt)<120))return;st.geoAt={...p};
   try{const r=await fetchT(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=en&lat=${p.lat}&lon=${p.lon}`);const j=await r.json();const a=j.address||{};
     const area=a.neighbourhood||a.quarter||a.suburb||a.city_district||a.village||a.town||a.city||'';const prev=st.area;st.area=area;
